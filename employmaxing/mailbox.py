@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
 """
-mailbox.py - Unified Single-Provider Mailbox Engine (Inbox Reply Scanner + Plain-Text Sender).
-Supports EXACTLY ONE active provider at a time:
-  - google      -> Sign in with Google OAuth2 (PKCE) + native Gmail REST API (2FA-native!)
-  - microsoft   -> Sign in with Microsoft OAuth2 (PKCE) + native Microsoft Graph API (2FA-native!)
-  - yahoo       -> Yahoo OAuth2 (XOAUTH2) OR Yahoo 2FA App Password (IMAP/SMTP)
-  - proton      -> Proton Mail Bridge local loopback TLS (127.0.0.1:1143 / 1025)
-  - custom_api  -> Custom Mail Provider REST API (Resend, Postmark, Mailgun, or Custom HTTP API)
-
+mailbox.py - Unified Single-Provider Mailbox Engine (Employmaxing V2).
+- Explainable inbound email classification with confidence & supporting snippets.
+- Exact normalized address & Message-ID/In-Reply-To thread linking to Jobs and Applications.
+- Draft-only approval enforcement before any outbound message is sent.
 Licensed under GNU GPL v3.0.
 """
 
@@ -21,7 +17,7 @@ import smtplib
 import ssl
 import sys
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from email.header import decode_header
 from email.message import EmailMessage
 from email.utils import make_msgid, parseaddr
@@ -40,6 +36,7 @@ from employmaxing.mail_oauth import (
     load_active_mail_config,
     save_single_provider_config,
 )
+from employmaxing.security import safe_http_get, validate_safe_external_url
 from employmaxing.store import EmploymaxingStore
 from employmaxing.thunderbird import (
     discover_thunderbird,
@@ -56,6 +53,11 @@ def load_mail_config(store: EmploymaxingStore) -> dict:
 
 def save_mail_config(store: EmploymaxingStore, cfg: dict) -> dict:
     return save_single_provider_config(store, cfg.get("provider", "google"), cfg)
+
+
+def normalize_email_address(raw: str) -> str:
+    _, addr = parseaddr(raw or "")
+    return (addr or raw or "").strip().lower()
 
 
 def _decode_hdr(raw: str | None) -> str:
@@ -85,21 +87,68 @@ def _extract_body(msg: email.message.Message) -> str:
     return ""
 
 
-def classify_inbound_email(subject: str, body: str, sender: str) -> tuple[str, str | None]:
-    blob = f"{subject}\n{body[:2500]}".lower()
-    if any(k in blob for k in ("offer letter", "pleased to offer", "formal offer", "extend an offer", "compensation package")):
-        return "offer", "Offer"
-    if any(k in blob for k in ("unfortunately", "not moving forward", "decided not to move forward", "other candidates", "position has been filled", "regret to inform")):
-        return "rejection", "Rejected"
-    if any(k in blob for k in ("calendly.com", "goodtime.io", "ashbyhq.com/scheduling", "interview invitation", "schedule an interview", "technical interview", "onsite interview", "panel interview")):
-        return "interview_invite", "Onsite / Final" if "onsite" in blob or "panel" in blob else "Phone Screen"
-    if any(k in blob for k in ("hackerrank", "codesignal", "codility", "take-home", "coding assessment", "technical assessment", "case study assignment")):
-        return "assessment", "Technical"
-    if any(k in blob for k in ("phone screen", "intro call", "recruiter call", "quick chat about your background", "15-minute call", "availability to chat", "interview with")):
-        return "recruiter_screen", "Phone Screen"
-    if any(k in blob for k in ("thank you for applying", "received your application", "application confirmation", "out of office", "automatic reply", "auto-reply")):
-        return "auto_reply", None
-    return "follow_up_needed", None
+def classify_inbound_email_detailed(subject: str, body: str, sender: str = "") -> dict:
+    """
+    Classify inbound recruiter/ATS messages with explicit confidence & supporting snippets.
+    Low-confidence messages do NOT auto-mutate application stage; they mark `Needs Review`.
+    """
+    blob = f"{subject}\n{body[:3000]}".lower()
+    rules = [
+        ("out_of_office", None, "high", ["out of office", "out-of-office", "away from my desk", "automatic reply:", "on vacation until"]),
+        ("offer", "Offer", "high", ["offer letter", "pleased to offer", "formal offer", "extend an offer", "compensation package"]),
+        ("rejection", "Rejected", "high", ["unfortunately", "not moving forward", "decided not to move forward", "other candidates", "position has been filled", "regret to inform"]),
+        ("interview_invite", "Onsite / Final", "high", ["onsite interview", "panel interview", "final round interview"]),
+        ("interview_invite", "Phone Screen", "high", ["calendly.com", "goodtime.io", "ashbyhq.com/scheduling", "interview invitation", "schedule an interview", "technical interview"]),
+        ("assessment", "Technical", "high", ["hackerrank", "codesignal", "codility", "take-home", "coding assessment", "technical assessment", "design exercise", "case study assignment"]),
+        ("recruiter_screen", "Phone Screen", "high", ["phone screen", "intro call", "recruiter call", "quick chat about your background", "15-minute call", "availability to chat"]),
+        ("request_for_info", "Needs Review", "medium", ["could you share your", "work authorization", "salary expectations", "portfolio password", "availability next week"]),
+        ("auto_reply", None, "high", ["thank you for applying", "received your application", "application confirmation", "we have received your resume"]),
+    ]
+
+    for cls, stage, conf, phrases in rules:
+        hits = [p for p in phrases if p in blob]
+        if hits:
+            return {
+                "classification": cls,
+                "suggested_stage": stage,
+                "confidence": conf,
+                "evidence": hits[:3],
+            }
+
+    return {
+        "classification": "unknown",
+        "suggested_stage": None,
+        "confidence": "low",
+        "evidence": [],
+    }
+
+
+def classify_inbound_email(subject: str, body: str, sender: str = "") -> tuple[str, str | None]:
+    res = classify_inbound_email_detailed(subject, body, sender)
+    return res["classification"], res["suggested_stage"]
+
+
+def _build_inbox_match_context(store: EmploymaxingStore) -> dict:
+    known_jobs = store.list_jobs(include_excluded=True)
+    sent_emails = store.list_emails(direction="outbound_sent")
+    sent_by_msgid = {e["message_id"]: e for e in sent_emails if e.get("message_id")}
+    sent_by_addr = {normalize_email_address(e.get("recipient_email", "")): e for e in sent_emails if e.get("recipient_email")}
+    sent_domains = {addr.split("@")[-1] for addr in sent_by_addr if "@" in addr}
+    jobs_by_domain = {}
+    company_tokens = {}
+    for j in known_jobs:
+        if j.get("company_domain"):
+            jobs_by_domain[j["company_domain"].lower()] = j
+        tok = re.sub(r'[^a-z0-9]', '', (j.get("company") or "").lower())
+        if len(tok) >= 3:
+            company_tokens[tok] = j
+    return {
+        "sent_by_msgid": sent_by_msgid,
+        "sent_by_addr": sent_by_addr,
+        "sent_domains": sent_domains,
+        "jobs_by_domain": jobs_by_domain,
+        "company_tokens": company_tokens,
+    }
 
 
 def _ingest_classified_message(
@@ -110,24 +159,37 @@ def _ingest_classified_message(
     body: str,
     msg_id: str,
     in_reply_to: str,
-    sent_domains: set[str],
-    sent_msg_ids: set[str],
-    company_tokens: dict[str, dict],
+    ctx: dict,
 ) -> dict | None:
     from_name, from_addr = parseaddr(from_raw)
-    from_addr = from_addr.lower()
-    if not from_addr or (my_email and from_addr == my_email.lower()):
+    from_addr = (from_addr or "").strip().lower()
+    if not from_addr or (my_email and from_addr == normalize_email_address(my_email)):
         return None
 
     sender_domain = from_addr.split("@")[-1] if "@" in from_addr else ""
     matched_job = None
-    is_thread_reply = bool(in_reply_to and in_reply_to in sent_msg_ids)
-    is_known_domain = sender_domain in sent_domains
-    for tok, job_obj in company_tokens.items():
-        if len(tok) >= 3 and (tok in sender_domain or tok in subj.lower()):
-            matched_job = job_obj
-            break
 
+    # 1. Exact Message-ID / In-Reply-To match
+    orig_sent = ctx["sent_by_msgid"].get(in_reply_to) if in_reply_to else None
+    # 2. Exact normalized sender == recipient of our sent outreach
+    if not orig_sent:
+        orig_sent = ctx["sent_by_addr"].get(from_addr)
+    if orig_sent and orig_sent.get("job_id"):
+        matched_job = store.get_job(orig_sent["job_id"])
+
+    # 3. Exact employer domain match
+    if not matched_job and sender_domain in ctx["jobs_by_domain"]:
+        matched_job = ctx["jobs_by_domain"][sender_domain]
+
+    # 4. Company token in domain or subject
+    if not matched_job:
+        for tok, job_obj in ctx["company_tokens"].items():
+            if tok == sender_domain.split(".")[0] or re.search(r'\b' + re.escape(tok) + r'\b', re.sub(r'[^a-z0-9]+', ' ', subj.lower())):
+                matched_job = job_obj
+                break
+
+    is_thread_reply = orig_sent is not None
+    is_known_domain = sender_domain in ctx["sent_domains"]
     recruiting_signal = any(
         k in f"{from_addr} {subj}".lower()
         for k in ("greenhouse", "lever.co", "ashbyhq", "myworkday", "recruiting", "talent", "careers", "interview", "application", "hiring")
@@ -135,34 +197,51 @@ def _ingest_classified_message(
     if not (is_thread_reply or is_known_domain or matched_job or recruiting_signal):
         return None
 
-    classification, new_stage = classify_inbound_email(subj, body, from_addr)
+    cls_res = classify_inbound_email_detailed(subj, body, from_addr)
+    classification = cls_res["classification"]
+    new_stage = cls_res["suggested_stage"]
+    confidence = cls_res["confidence"]
+    app_id = f"app-{matched_job['id']}" if matched_job else ""
+
     rec_id = store.record_email({
         "direction": "inbound_reply",
         "job_id": matched_job["id"] if matched_job else "",
+        "application_id": app_id,
         "recipient_name": my_email,
         "recipient_email": my_email,
         "sender_email": f"{from_name} <{from_addr}>" if from_name else from_addr,
         "subject": subj,
         "body": body[:4000],
+        "thread_id": in_reply_to or msg_id,
         "message_id": msg_id,
         "in_reply_to": in_reply_to,
         "classification": classification,
+        "classification_confidence": confidence,
+        "classification_evidence": cls_res["evidence"],
         "status": "received",
     })
-    if matched_job and new_stage:
-        store.upsert_job({"id": matched_job["id"], "stage": new_stage, "notes": f"Auto-updated from inbox reply ({classification}): {subj}"})
+
+    applied_stage = None
+    if matched_job and new_stage and confidence == "high":
+        store.upsert_job({"id": matched_job["id"], "stage": new_stage, "notes": f"Updated from verified inbox reply ({classification}): {subj}"})
+        store.update_application(matched_job["id"], status=new_stage, event_summary=f"Inbox reply classified '{classification}' ({confidence} confidence): {subj}")
+        applied_stage = new_stage
+    elif matched_job and confidence != "high":
+        store.update_application(matched_job["id"], event_summary=f"Inbound message needs review ('{classification}', {confidence} confidence): {subj}")
 
     return {
         "id": rec_id,
         "from": from_addr,
         "subject": subj,
         "classification": classification,
+        "confidence": confidence,
+        "evidence": cls_res["evidence"],
         "matched_job_id": matched_job["id"] if matched_job else "",
-        "stage_updated_to": new_stage,
+        "stage_updated_to": applied_stage,
     }
 
 
-def _scan_gmail_api(store: EmploymaxingStore, days: int, limit: int, ctx_sets: tuple) -> list[dict]:
+def _scan_gmail_api(store: EmploymaxingStore, days: int, limit: int, ctx: dict) -> list[dict]:
     token, cfg = ensure_valid_access_token(store)
     hdrs = {"Authorization": f"Bearer {token}"}
     q = f"in:inbox newer_than:{days}d"
@@ -174,7 +253,6 @@ def _scan_gmail_api(store: EmploymaxingStore, days: int, limit: int, ctx_sets: t
     )
     r.raise_for_status()
     msgs = r.json().get("messages", [])
-    sent_domains, sent_msg_ids, company_tokens = ctx_sets
     found = []
     for item in msgs:
         mr = requests.get(
@@ -192,7 +270,6 @@ def _scan_gmail_api(store: EmploymaxingStore, days: int, limit: int, ctx_sets: t
         msg_id = headers_map.get("message-id", item["id"])
         in_reply_to = headers_map.get("in-reply-to", "")
         body = m.get("snippet", "")
-        # Try decoding plain text body part if present
         parts = m.get("payload", {}).get("parts") or [m.get("payload", {})]
         for pt in parts:
             if pt.get("mimeType") == "text/plain" and pt.get("body", {}).get("data"):
@@ -200,16 +277,16 @@ def _scan_gmail_api(store: EmploymaxingStore, days: int, limit: int, ctx_sets: t
                 pad = "=" * ((4 - len(raw_b64) % 4) % 4)
                 body = base64.urlsafe_b64decode(raw_b64 + pad).decode("utf-8", errors="replace")
                 break
-        rec = _ingest_classified_message(store, cfg.get("email", ""), sender, subj, body, msg_id, in_reply_to, sent_domains, sent_msg_ids, company_tokens)
+        rec = _ingest_classified_message(store, cfg.get("email", ""), sender, subj, body, msg_id, in_reply_to, ctx)
         if rec:
             found.append(rec)
     return found
 
 
-def _scan_microsoft_graph(store: EmploymaxingStore, days: int, limit: int, ctx_sets: tuple) -> list[dict]:
+def _scan_microsoft_graph(store: EmploymaxingStore, days: int, limit: int, ctx: dict) -> list[dict]:
     token, cfg = ensure_valid_access_token(store)
     hdrs = {"Authorization": f"Bearer {token}"}
-    since_iso = (datetime.utcnow() - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    since_iso = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
     r = requests.get(
         "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages",
         headers=hdrs,
@@ -222,7 +299,6 @@ def _scan_microsoft_graph(store: EmploymaxingStore, days: int, limit: int, ctx_s
         timeout=15,
     )
     r.raise_for_status()
-    sent_domains, sent_msg_ids, company_tokens = ctx_sets
     found = []
     for m in r.json().get("value", []):
         ea = (m.get("from") or {}).get("emailAddress") or {}
@@ -230,24 +306,23 @@ def _scan_microsoft_graph(store: EmploymaxingStore, days: int, limit: int, ctx_s
         subj = m.get("subject") or ""
         body = m.get("bodyPreview") or ""
         msg_id = m.get("internetMessageId") or m.get("id", "")
-        rec = _ingest_classified_message(store, cfg.get("email", ""), sender, subj, body, msg_id, "", sent_domains, sent_msg_ids, company_tokens)
+        rec = _ingest_classified_message(store, cfg.get("email", ""), sender, subj, body, msg_id, "", ctx)
         if rec:
             found.append(rec)
     return found
 
 
-def _scan_custom_api_inbox(store: EmploymaxingStore, cfg: dict, days: int, limit: int, ctx_sets: tuple) -> list[dict]:
+def _scan_custom_api_inbox(store: EmploymaxingStore, cfg: dict, days: int, limit: int, ctx: dict) -> list[dict]:
     inbox_url = (cfg.get("inbox_url") or "").strip()
     if not inbox_url:
         return []
     auth_hdr = cfg.get("auth_header") or "Authorization"
     prefix = cfg.get("auth_prefix", "Bearer ")
     hdrs = {auth_hdr: f"{prefix}{cfg.get('api_key', '')}".strip(), "Accept": "application/json"}
-    r = requests.get(inbox_url, headers=hdrs, params={"days": days, "limit": limit}, timeout=15)
+    r = safe_http_get(inbox_url, headers=hdrs, params={"days": days, "limit": limit})
     r.raise_for_status()
     data = r.json()
     items = data if isinstance(data, list) else (data.get("messages") or data.get("data") or [])
-    sent_domains, sent_msg_ids, company_tokens = ctx_sets
     found = []
     for m in items[:limit]:
         sender = m.get("from") or m.get("sender") or ""
@@ -255,22 +330,20 @@ def _scan_custom_api_inbox(store: EmploymaxingStore, cfg: dict, days: int, limit
         body = m.get("text") or m.get("body") or m.get("snippet") or ""
         msg_id = str(m.get("message_id") or m.get("id") or "")
         in_reply_to = str(m.get("in_reply_to") or "")
-        rec = _ingest_classified_message(store, cfg.get("from_email") or cfg.get("email", ""), sender, subj, body, msg_id, in_reply_to, sent_domains, sent_msg_ids, company_tokens)
+        rec = _ingest_classified_message(store, cfg.get("from_email") or cfg.get("email", ""), sender, subj, body, msg_id, in_reply_to, ctx)
         if rec:
             found.append(rec)
     return found
 
 
-def _scan_imap_provider(store: EmploymaxingStore, cfg: dict, days: int, limit: int, ctx_sets: tuple) -> list[dict]:
+def _scan_imap_provider(store: EmploymaxingStore, cfg: dict, days: int, limit: int, ctx: dict) -> list[dict]:
     provider = cfg.get("provider", "")
     host = cfg.get("imap_host") or ("127.0.0.1" if provider == "proton" else "imap.mail.yahoo.com")
     port = int(cfg.get("imap_port") or (1143 if provider == "proton" else 993))
     since_date = (datetime.now() - timedelta(days=days)).strftime("%d-%b-%Y")
-    sent_domains, sent_msg_ids, company_tokens = ctx_sets
     found = []
 
     if provider == "proton" and host in ("127.0.0.1", "localhost"):
-        # Proton Bridge uses STARTTLS on loopback 127.0.0.1:1143 with local self-signed cert
         imap = imaplib.IMAP4(host, port)
         local_ctx = ssl.create_default_context()
         local_ctx.check_hostname = False
@@ -304,9 +377,7 @@ def _scan_imap_provider(store: EmploymaxingStore, cfg: dict, days: int, limit: i
                 _extract_body(msg),
                 (msg.get("Message-ID") or "").strip(),
                 (msg.get("In-Reply-To") or "").strip(),
-                sent_domains,
-                sent_msg_ids,
-                company_tokens,
+                ctx,
             )
             if rec:
                 found.append(rec)
@@ -318,16 +389,11 @@ def _scan_imap_provider(store: EmploymaxingStore, cfg: dict, days: int, limit: i
     return found
 
 
-def _scan_thunderbird_mbox(store: EmploymaxingStore, cfg: dict, days: int, limit: int, ctx_sets: tuple) -> tuple[list[dict], int]:
-    """
-    Read Thunderbird's local INBOX mbox files for replies AND check Sent mbox files to
-    auto-confirm emails that the user clicked Send on in Thunderbird!
-    """
+def _scan_thunderbird_mbox(store: EmploymaxingStore, cfg: dict, days: int, limit: int, ctx: dict) -> tuple[list[dict], int]:
     disc = discover_thunderbird(cfg.get("profile_dir") or None)
     inbox_paths = [Path(p) for p in (cfg.get("inbox_files") or disc.get("inbox_files") or [])]
     sent_paths = [Path(p) for p in (cfg.get("sent_files") or disc.get("sent_files") or [])]
 
-    # Restrict to the chosen account's mail_dir when available
     mail_dir = (cfg.get("mail_dir") or "").strip()
     if mail_dir:
         filtered_in = [p for p in inbox_paths if str(p).startswith(mail_dir)]
@@ -337,20 +403,17 @@ def _scan_thunderbird_mbox(store: EmploymaxingStore, cfg: dict, days: int, limit
         if filtered_sent:
             sent_paths = filtered_sent
 
-    sent_domains, sent_msg_ids, company_tokens = ctx_sets
     my_email = cfg.get("email", "")
     found = []
 
     for mbox_p in inbox_paths:
         for m in read_recent_mbox_messages(mbox_p, days=days, limit=limit):
             rec = _ingest_classified_message(
-                store, my_email, m["from"], m["subject"], m["body"], m["message_id"], m["in_reply_to"],
-                sent_domains, sent_msg_ids, company_tokens,
+                store, my_email, m["from"], m["subject"], m["body"], m["message_id"], m["in_reply_to"], ctx
             )
             if rec:
                 found.append(rec)
 
-    # Auto-confirm any emails previously handed to Thunderbird compose that now appear in Sent mbox!
     confirmed_sent = 0
     pending_tb = store.list_emails(status="opened_in_thunderbird")
     if pending_tb and sent_paths:
@@ -358,10 +421,11 @@ def _scan_thunderbird_mbox(store: EmploymaxingStore, cfg: dict, days: int, limit
         for sp in sent_paths:
             sent_recent.extend(read_recent_mbox_messages(sp, days=max(days, 7), limit=100))
         for pe in pending_tb:
-            pe_to = (pe.get("recipient_email") or "").lower()
+            pe_to = normalize_email_address(pe.get("recipient_email", ""))
             pe_subj = (pe.get("subject") or "").strip().lower()
             for sm in sent_recent:
-                if pe_to and pe_to in (sm.get("to") or "").lower() and pe_subj == (sm.get("subject") or "").strip().lower():
+                sm_to = normalize_email_address(sm.get("to", ""))
+                if pe_to and pe_to == sm_to and pe_subj == (sm.get("subject") or "").strip().lower():
                     store.update_email(
                         pe["id"],
                         direction="outbound_sent",
@@ -376,15 +440,10 @@ def _scan_thunderbird_mbox(store: EmploymaxingStore, cfg: dict, days: int, limit
 
 
 def ingest_bridge_inbox_messages(store: EmploymaxingStore, messages: list[dict]) -> list[dict]:
-    """Process recent inbox messages pushed live by Thunderbird's messagesRead MailExtension API."""
     if not messages:
         return []
     cfg = load_active_mail_config(store)
-    known_jobs = store.list_jobs()
-    sent_emails = store.list_emails(direction="outbound_sent")
-    sent_domains = {e["recipient_email"].split("@")[-1].lower() for e in sent_emails if "@" in e.get("recipient_email", "")}
-    sent_msg_ids = {e["message_id"] for e in sent_emails if e.get("message_id")}
-    company_tokens = {re.sub(r'[^a-z0-9]', '', j["company"].lower()): j for j in known_jobs if j.get("company")}
+    ctx = _build_inbox_match_context(store)
     my_email = cfg.get("email", "")
     ingested = []
     for m in messages:
@@ -396,9 +455,7 @@ def ingest_bridge_inbox_messages(store: EmploymaxingStore, messages: list[dict])
             m.get("body", ""),
             m.get("message_id", ""),
             m.get("in_reply_to", ""),
-            sent_domains,
-            sent_msg_ids,
-            company_tokens,
+            ctx,
         )
         if rec:
             ingested.append(rec)
@@ -406,34 +463,27 @@ def ingest_bridge_inbox_messages(store: EmploymaxingStore, messages: list[dict])
 
 
 def scan_inbox(store: EmploymaxingStore, days: int = 14, limit: int = 50) -> dict:
-    """Scan the single active mail provider for recruiter/HM replies and update Jobs pipeline."""
     cfg = load_active_mail_config(store)
     provider = cfg.get("provider", "")
     if not provider:
         return {
             "status": "not_configured",
-            "message": "No mail provider connected yet. Connect Thunderbird (easiest!) or Google/Microsoft/Yahoo/Proton/Custom API in 00 // Get Started.",
+            "message": "No mail provider connected yet. Connect Thunderbird or OAuth2/Custom API in 00 // Get Started.",
             "new_replies": [],
         }
 
-    known_jobs = store.list_jobs()
-    sent_emails = store.list_emails(direction="outbound_sent")
-    sent_domains = {e["recipient_email"].split("@")[-1].lower() for e in sent_emails if "@" in e.get("recipient_email", "")}
-    sent_msg_ids = {e["message_id"] for e in sent_emails if e.get("message_id")}
-    company_tokens = {re.sub(r'[^a-z0-9]', '', j["company"].lower()): j for j in known_jobs if j.get("company")}
-    ctx_sets = (sent_domains, sent_msg_ids, company_tokens)
-
+    ctx = _build_inbox_match_context(store)
     confirmed_sent = 0
     if provider == "thunderbird":
-        new_replies, confirmed_sent = _scan_thunderbird_mbox(store, cfg, days, limit, ctx_sets)
+        new_replies, confirmed_sent = _scan_thunderbird_mbox(store, cfg, days, limit, ctx)
     elif provider == "google":
-        new_replies = _scan_gmail_api(store, days, limit, ctx_sets)
+        new_replies = _scan_gmail_api(store, days, limit, ctx)
     elif provider == "microsoft":
-        new_replies = _scan_microsoft_graph(store, days, limit, ctx_sets)
+        new_replies = _scan_microsoft_graph(store, days, limit, ctx)
     elif provider == "custom_api":
-        new_replies = _scan_custom_api_inbox(store, cfg, days, limit, ctx_sets)
+        new_replies = _scan_custom_api_inbox(store, cfg, days, limit, ctx)
     else:
-        new_replies = _scan_imap_provider(store, cfg, days, limit, ctx_sets)
+        new_replies = _scan_imap_provider(store, cfg, days, limit, ctx)
 
     store.log_event("inbox_scanned", f"Scanned {provider.upper()} inbox ({days}d): {len(new_replies)} reply(s), {confirmed_sent} sent confirmed", {"provider": provider, "count": len(new_replies), "confirmed_sent": confirmed_sent})
     return {"status": "ok", "provider": provider, "scanned_days": days, "new_replies": new_replies, "confirmed_sent": confirmed_sent}
@@ -451,6 +501,7 @@ def queue_outbound_email(
     in_reply_to: str = "",
     auto_approve: bool = False,
 ) -> dict:
+    norm_rcpt = normalize_email_address(recipient_email)
     tmp_file = store.data_dir / ".tmp_mail_check.md"
     tmp_file.write_text(f"Subject: {subject}\n\n{body}", encoding="utf-8")
     try:
@@ -460,16 +511,19 @@ def queue_outbound_email(
         if tmp_file.exists():
             tmp_file.unlink()
 
-    domain = recipient_email.split("@")[-1] if "@" in recipient_email else ""
+    domain = norm_rcpt.split("@")[-1] if "@" in norm_rcpt else ""
     mx = check_mx_records(domain) if domain else {"valid_mx": False, "gateway": "Invalid Email"}
+    app_id = f"app-{job_id}" if job_id else ""
 
     eid = store.record_email({
         "direction": "outbound_approved" if auto_approve else "outbound_draft",
         "job_id": job_id,
+        "application_id": app_id,
         "recipient_name": recipient_name,
-        "recipient_email": recipient_email,
+        "recipient_email": norm_rcpt,
         "subject": subject,
         "body": body,
+        "thread_id": in_reply_to,
         "in_reply_to": in_reply_to,
         "classification": classification,
         "mail_score": audit["score"],
@@ -479,7 +533,7 @@ def queue_outbound_email(
     })
     store.log_event(
         "email_queued",
-        f"Queued email #{eid} to {recipient_email} (Score: {audit['score']}/100, MX: {mx['gateway']})",
+        f"Queued draft #{eid} to {norm_rcpt} (Score: {audit['score']}/100, MX: {mx['gateway']})",
         {"email_id": eid, "facts_used": facts_used or []},
     )
     return {"email_id": eid, "mail_score": audit["score"], "issues": audit["issues"], "mx": mx, "status": "approved" if auto_approve else "pending_approval"}
@@ -539,6 +593,7 @@ def _send_one_custom_api(cfg: dict, e: dict) -> str:
     send_url = (cfg.get("send_url") or "").strip()
     if not send_url:
         raise RuntimeError("Custom Mail API send_url is not configured.")
+    validate_safe_external_url(send_url)
     auth_hdr = cfg.get("auth_header") or "Authorization"
     prefix = cfg.get("auth_prefix", "Bearer ")
     hdrs = {auth_hdr: f"{prefix}{cfg.get('api_key', '')}".strip(), "Content-Type": "application/json"}
@@ -596,7 +651,7 @@ def _send_one_smtp(store: EmploymaxingStore, cfg: dict, e: dict) -> str:
 
 
 def send_approved_emails(store: EmploymaxingStore, email_id: int | None = None, dry_run: bool = False) -> dict:
-    """Send approved outbound plain-text emails through the single active mail provider."""
+    """Send explicitly approved outbound plain-text emails through the active mail provider."""
     cfg = load_active_mail_config(store)
     approved = store.list_emails(status="approved")
     if email_id is not None:
@@ -616,7 +671,7 @@ def send_approved_emails(store: EmploymaxingStore, email_id: int | None = None, 
 
     provider = cfg.get("provider", "")
     if not dry_run and not provider:
-        return {"status": "not_configured", "sent": [], "message": "No mail provider connected. Sign in with Google/Microsoft or configure Yahoo/Proton/Custom API."}
+        return {"status": "not_configured", "sent": [], "message": "No mail provider connected."}
 
     batch = approved[:remaining] if not dry_run else approved
     if dry_run:
@@ -627,7 +682,6 @@ def send_approved_emails(store: EmploymaxingStore, email_id: int | None = None, 
         try:
             if provider == "thunderbird":
                 if is_bridge_online():
-                    # 100% hands-free auto-send via live Thunderbird Companion Add-on!
                     store.update_email(
                         e["id"],
                         direction="outbound_approved",
@@ -638,7 +692,6 @@ def send_approved_emails(store: EmploymaxingStore, email_id: int | None = None, 
                     store.log_event("email_queued_bridge", f"Dispatched email #{e['id']} to live Thunderbird Auto-Send Bridge for {e['recipient_email']}")
                     results.append({"id": e["id"], "to": e["recipient_email"], "subject": e["subject"], "queued_for_bridge": True, "hands_free": True})
                 else:
-                    # Graceful fallback: open pre-filled plain-text draft in Thunderbird
                     open_thunderbird_compose(e["recipient_email"], e["subject"], e["body"], custom_cmd=cfg.get("command") or None)
                     store.update_email(
                         e["id"],
@@ -647,7 +700,7 @@ def send_approved_emails(store: EmploymaxingStore, email_id: int | None = None, 
                         sent_or_received_at=store._now(),
                         error_msg="",
                     )
-                    store.log_event("email_opened_thunderbird", f"Opened pre-filled plain-text draft #{e['id']} in Thunderbird for {e['recipient_email']} (install the Employmaxing Bridge add-on for 100% hands-free sending)")
+                    store.log_event("email_opened_thunderbird", f"Opened pre-filled plain-text draft #{e['id']} in Thunderbird for {e['recipient_email']}")
                     results.append({"id": e["id"], "to": e["recipient_email"], "subject": e["subject"], "opened_in_thunderbird": True, "hands_free": False})
                 continue
 
@@ -668,7 +721,7 @@ def send_approved_emails(store: EmploymaxingStore, email_id: int | None = None, 
                 sent_or_received_at=store._now(),
                 error_msg="",
             )
-            store.log_event("email_sent", f"Sent email #{e['id']} via {provider.upper()} to {e['recipient_email']} ('{e['subject']}')", {"email_id": e["id"], "provider": provider})
+            store.log_event("email_sent", f"Sent email #{e['id']} via {provider.upper()} to {e['recipient_email']}", {"email_id": e["id"], "provider": provider})
             results.append({"id": e["id"], "to": e["recipient_email"], "subject": e["subject"], "message_id": msg_id, "sent": True})
             if idx + 1 < len(batch):
                 time.sleep(float(cfg.get("send_delay_seconds", 4)))
@@ -680,7 +733,7 @@ def send_approved_emails(store: EmploymaxingStore, email_id: int | None = None, 
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Employmaxing Single-Provider Mailbox Engine")
+    parser = argparse.ArgumentParser(description="Employmaxing v2.0 Single-Provider Mailbox Engine")
     parser.add_argument("--data-dir", default=None)
     sub = parser.add_subparsers(dest="cmd", required=True)
 

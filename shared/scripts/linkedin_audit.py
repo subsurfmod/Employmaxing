@@ -2,7 +2,7 @@
 """
 linkedin_audit.py - Deep LinkedIn vs. Resume Discrepancy Detector, Recruiter Turn-Off Scanner,
 LinkedIn Recruiter Boolean SEO Scorer, and Copy-Pasteable Fix Generator.
-Part of Proficiently v3.0.
+Part of Employmaxing v2.0 (GPL-3.0).
 """
 
 import argparse

@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """
-employmaxing - Portable Unified CLI for Employmaxing (GPL-3.0).
+employmaxing - Portable Unified CLI for Employmaxing v2.0 (GPL-3.0).
+Supports all V2 administrative, discovery, source-testing, worker, matching, backup, and preparation commands.
 """
 
+import argparse
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -10,33 +13,139 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PKG_DIR = REPO_ROOT / "employmaxing"
 SHARED_SCRIPTS = REPO_ROOT / "shared" / "scripts"
-DATA_DIR = Path.home() / ".employmaxing"
+for p in (str(REPO_ROOT), str(SHARED_SCRIPTS)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from employmaxing.services.analytics import build_career_analytics
+from employmaxing.services.matching import MatchingService
+from employmaxing.services.source_registry import SourceRegistryService
+from employmaxing.store import EmploymaxingStore, resolve_data_dir
+from employmaxing.workers.runner import DiscoveryWorker, get_worker_status, run_discovery_once
 
 
 def print_help():
-    print("""EMPLOYMAXING v1.0 (GPL-3.0) — Empirical Interview-Maximization & Local Web Dashboard
+    print("""EMPLOYMAXING v2.0 (GPL-3.0) — Local-First Job Discovery, Evidence Matching & Career Decision Centre
 
 Usage:
   employmaxing <command> [arguments...]
 
-Commands:
-  serve [--port 8787] [--host 127.0.0.1]       Launch Neo-Brutalist Local Web Dashboard
+Core V2 Commands:
+  serve [--port 8787] [--host 127.0.0.1]       Launch Local Decision Centre Web Dashboard
+  worker [--once | --status]                   Start or inspect the durable discovery worker
+  discover [--once] [--source-id ID]           Run a discovery scan across enabled employer boards
+  employers <list|add> ...                     List or add target employers
+  sources <list|add|test|runs> ...             Configure, test, or inspect Greenhouse/Lever/Ashby/JSON-LD sources
+  jobs <rematch> [--unscored]                  Recompute evidence-backed job fit & eligibility scores
+  analytics                                    Print conversion funnel, source quality & effort metrics
+  backup [--out FILE.zip]                      Create a consistent SQLite + profile ZIP backup
+
+Profile, Preparation & Communications:
   enrich [--resume F] [--linkedin F] [--github U] [--website URL]
-                                               Discover & build Master Profile (with Consent Ledger)
-  mail <configure|scan-inbox|queue|send> ...   IMAP reply scanner & plain-text SMTP outreach sender
-  form <plan|execute> ...                      Complex ATS form plans & native Chrome CDP filling
-  linkedin-audit --linkedin F --resume R       12-point LinkedIn vs. Resume discrepancy & turn-off fixer
-  audit-resume <resume> [--jd posting.md]      0-100 empirical XYZ resume gate & autofixer
-  audit-mail <file> [--mode cold-email|...]    0-100 Lavender/Gong mail & <=295c LinkedIn note gate
-  email-find --first F --last L --domain D     Corporate email permutations + live DNS MX audit
-  form-plan <posting.md>                       75th-pct salary anchor, YOE & knockout warnings
-  job-audit <posting.md> [--days-old N]        Ghost-job detector & P0-P3 priority tiering
-  dorks --roles "R1,R2" [--hours 48]           <24h/<48h direct ATS queries (Ashby, Greenhouse, Lever, YC)
-  parse <file>                                 Extract text & metadata from PDF/DOCX resume
-  export <resume.md|last>                      Compile ATS single-column PDF & DOCX
-  tracker [view|update ...]                    View or update application pipeline
-  help                                         Show this help message
+  form <plan|execute|mark-submitted> ...
+  mail <scan-inbox|send> ...
+  linkedin-audit --linkedin F --resume R
+  audit-resume <resume> [--jd posting.md]
+  audit-mail <file> [--mode cold-email|...]
+  email-find --first F --last L --domain D
+  form-plan <posting.md>
+  job-audit <posting.md> [--verification unknown|verified|not_verified]
+  dorks --roles "R1,R2" [--hours 48]
+  parse <file>
+  export <resume.md|last>
+  tracker [view|update ...]
 """)
+
+
+def _handle_employers(argv: list[str]):
+    parser = argparse.ArgumentParser(prog="employmaxing employers")
+    parser.add_argument("--data-dir", default=None)
+    sub = parser.add_subparsers(dest="subcmd", required=True)
+    sub.add_parser("list")
+    p_add = sub.add_parser("add")
+    p_add.add_argument("name")
+    p_add.add_argument("--careers-url", default="")
+    p_add.add_argument("--domain", default="")
+    p_add.add_argument("--priority", choices=["high", "medium", "low", "excluded"], default="medium")
+    args = parser.parse_args(argv)
+    store = EmploymaxingStore(args.data_dir)
+    reg = SourceRegistryService(store)
+    if args.subcmd == "list":
+        print(json.dumps(store.list_employers(), indent=2))
+    elif args.subcmd == "add":
+        emp = reg.add_employer({"name": args.name, "careers_url": args.careers_url, "canonical_domain": args.domain, "priority": args.priority})
+        out = {"employer": emp}
+        if args.careers_url:
+            out["auto_discovered_source"] = reg.discover_and_propose_source(emp["id"], args.careers_url)
+        print(json.dumps(out, indent=2))
+
+
+def _handle_sources(argv: list[str]):
+    parser = argparse.ArgumentParser(prog="employmaxing sources")
+    parser.add_argument("--data-dir", default=None)
+    sub = parser.add_subparsers(dest="subcmd", required=True)
+    sub.add_parser("list")
+    p_add = sub.add_parser("add")
+    p_add.add_argument("--employer-id", required=True)
+    p_add.add_argument("--type", required=True, choices=["greenhouse", "lever", "ashby", "jsonld"])
+    p_add.add_argument("--key", required=True, help="Board token, Lever site, Ashby board name, or domain")
+    p_add.add_argument("--region", default="global")
+    p_add.add_argument("--base-url", default="")
+    p_add.add_argument("--interval", type=int, default=720)
+    p_test = sub.add_parser("test")
+    p_test.add_argument("--id", required=True)
+    p_runs = sub.add_parser("runs")
+    p_runs.add_argument("--id", default=None)
+    args = parser.parse_args(argv)
+
+    store = EmploymaxingStore(args.data_dir)
+    reg = SourceRegistryService(store)
+    if args.subcmd == "list":
+        print(json.dumps(store.list_job_sources(), indent=2))
+    elif args.subcmd == "add":
+        print(json.dumps(reg.add_source({
+            "employer_id": args.employer_id,
+            "source_type": args.type,
+            "source_key": args.key,
+            "region_or_instance": args.region,
+            "base_url": args.base_url,
+            "poll_interval_minutes": args.interval,
+        }), indent=2))
+    elif args.subcmd == "test":
+        print(json.dumps(reg.test_source(args.id), indent=2))
+    elif args.subcmd == "runs":
+        print(json.dumps(store.list_source_runs(source_id=args.id), indent=2))
+
+
+def _handle_discover(argv: list[str]):
+    parser = argparse.ArgumentParser(prog="employmaxing discover")
+    parser.add_argument("--data-dir", default=None)
+    parser.add_argument("--once", action="store_true", default=True)
+    parser.add_argument("--source-id", default=None)
+    args = parser.parse_args(argv)
+    store = EmploymaxingStore(args.data_dir)
+    print(json.dumps(run_discovery_once(store, source_id=args.source_id), indent=2))
+
+
+def _handle_jobs(argv: list[str]):
+    parser = argparse.ArgumentParser(prog="employmaxing jobs")
+    parser.add_argument("--data-dir", default=None)
+    sub = parser.add_subparsers(dest="subcmd", required=True)
+    p_rem = sub.add_parser("rematch")
+    p_rem.add_argument("--unscored", action="store_true")
+    args = parser.parse_args(argv)
+    store = EmploymaxingStore(args.data_dir)
+    cnt = MatchingService(store).rematch_jobs(only_unscored=args.unscored)
+    print(json.dumps({"assessed_count": cnt}, indent=2))
+
+
+def _handle_backup(argv: list[str]):
+    parser = argparse.ArgumentParser(prog="employmaxing backup")
+    parser.add_argument("--data-dir", default=None)
+    parser.add_argument("--out", default=None)
+    args = parser.parse_args(argv)
+    store = EmploymaxingStore(args.data_dir)
+    print(json.dumps(store.create_backup(args.out), indent=2))
 
 
 def main():
@@ -47,6 +156,33 @@ def main():
     cmd = sys.argv[1].lower()
     rest = sys.argv[2:]
 
+    if cmd == "employers":
+        _handle_employers(rest)
+        return
+    if cmd == "sources":
+        _handle_sources(rest)
+        return
+    if cmd == "discover":
+        _handle_discover(rest)
+        return
+    if cmd == "jobs":
+        _handle_jobs(rest)
+        return
+    if cmd == "backup":
+        _handle_backup(rest)
+        return
+    if cmd == "analytics":
+        p = argparse.ArgumentParser(prog="employmaxing analytics")
+        p.add_argument("--data-dir", default=None)
+        a = p.parse_args(rest)
+        print(json.dumps(build_career_analytics(EmploymaxingStore(a.data_dir)), indent=2))
+        return
+    if cmd == "worker":
+        if rest and rest[0] == "status":
+            rest = ["--status"] + rest[1:]
+        sys.exit(subprocess.call([sys.executable, "-m", "employmaxing.workers.runner"] + rest, cwd=str(REPO_ROOT)))
+
+    data_dir = resolve_data_dir()
     dispatch = {
         "serve": [sys.executable, str(PKG_DIR / "server.py")] + rest,
         "enrich": [sys.executable, str(PKG_DIR / "enricher.py")] + rest,
@@ -55,7 +191,7 @@ def main():
         "linkedin-audit": [sys.executable, str(SHARED_SCRIPTS / "linkedin_audit.py")] + rest,
         "parse": [sys.executable, str(SHARED_SCRIPTS / "parse_resume.py")] + rest,
         "export": [sys.executable, str(SHARED_SCRIPTS / "export_document.py")] + rest,
-        "tracker": [sys.executable, str(SHARED_SCRIPTS / "tracker.py"), str(DATA_DIR)] + (rest or ["view"]),
+        "tracker": [sys.executable, str(SHARED_SCRIPTS / "tracker.py"), str(data_dir)] + (rest or ["view"]),
         "audit-resume": [sys.executable, str(SHARED_SCRIPTS / "optimizer.py"), "resume"] + rest,
         "audit-mail": [sys.executable, str(SHARED_SCRIPTS / "optimizer.py"), "mail"] + rest,
         "email-find": [sys.executable, str(SHARED_SCRIPTS / "optimizer.py"), "email-find"] + rest,

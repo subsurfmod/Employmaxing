@@ -12,10 +12,10 @@ Export tailored resumes and cover letters into recruiter-grade, ATS-optimized PD
 
 ## Quick Start
 
-- `/proficiently:export` - Export resume and cover letter for the most recent job
-- `/proficiently:export last` - Export most recent job materials to both PDF and DOCX
-- `/proficiently:export https://...` - Export materials for a specific saved job
-- `/proficiently:export /path/to/resume.md` - Export any specific markdown file
+- `/employmaxing:export` - Export resume and cover letter for the most recent job
+- `/employmaxing:export last` - Export most recent job materials to both PDF and DOCX
+- `/employmaxing:export https://...` - Export materials for a specific saved job
+- `/employmaxing:export /path/to/resume.md` - Export any specific markdown file
 
 ## File Structure
 
@@ -96,4 +96,4 @@ All files are formatted with ATS-safe fonts, standard margins, and zero-loss sem
 
 Structure user-facing output with:
 1. **Generated Files** — list of exported PDF and DOCX files with paths
-2. **Next Steps** — ready to submit via `/proficiently:apply` or upload directly
+2. **Next Steps** — ready to submit via `/employmaxing:apply` or upload directly

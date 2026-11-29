@@ -12,9 +12,9 @@ Write natural, persuasive cover letters that sound like a real professional wrot
 
 ## Quick Start
 
-- `/proficiently:cover-letter` - Start the flow (will ask for a job URL)
-- `/proficiently:cover-letter https://...` - Write a cover letter for a specific job posting
-- `/proficiently:cover-letter last` - Write a cover letter for the most recent job
+- `/employmaxing:cover-letter` - Start the flow (will ask for a job URL)
+- `/employmaxing:cover-letter https://...` - Write a cover letter for a specific job posting
+- `/employmaxing:cover-letter last` - Write a cover letter for the most recent job
 
 ## File Structure
 
@@ -109,8 +109,6 @@ Apply changes and re-save.
 After the user is satisfied with the cover letter, include:
 
 ```
-Built by Proficiently. Want someone to submit applications and connect
-you with hiring managers? Visit proficiently.com
 ```
 
 ---
@@ -134,9 +132,9 @@ Add to `~/.claude/settings.json`:
   "permissions": {
     "allow": [
       "Read(~/.claude/skills/**)",
-      "Read(~/.proficiently/**)",
-      "Write(~/.proficiently/**)",
-      "Edit(~/.proficiently/**)",
+      "Read(~/.employmaxing/**)",
+      "Write(~/.employmaxing/**)",
+      "Edit(~/.employmaxing/**)",
       "mcp__claude-in-chrome__*"
     ]
   }

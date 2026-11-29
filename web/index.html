@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>EMPLOYMAXING // Local Career Command Center</title>
+  <title>EMPLOYMAXING v2.0 // Local Career Decision Centre</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -12,7 +12,7 @@
     <aside class="sidebar">
       <div class="brand-box">
         <div class="brand-title">EMPLOYMAXING</div>
-        <div class="brand-sub">LOCAL-ONLY // GPLv3 // v1.5</div>
+        <div class="brand-sub">DECISION CENTRE // GPLv3 // v2.0</div>
       </div>
 
       <nav class="nav-list" id="nav-list">
@@ -21,34 +21,40 @@
           <span class="nav-badge" id="badge-onboarding">SETUP</span>
         </button>
         <button class="nav-btn active" data-view="dashboard">
-          <span>01 // Overview</span>
+          <span>01 // Decision Centre</span>
         </button>
         <button class="nav-btn" data-view="consent">
           <span>02 // Info &amp; Consent</span>
           <span class="nav-badge alert" id="badge-pending-facts">0</span>
         </button>
         <button class="nav-btn" data-view="profile">
-          <span>03 // Profile &amp; LinkedIn</span>
+          <span>03 // Profile &amp; Portfolio</span>
+        </button>
+        <button class="nav-btn" data-view="sources">
+          <span>04 // Employers &amp; Sources</span>
+          <span class="nav-badge" id="badge-sources">0</span>
         </button>
         <button class="nav-btn" data-view="jobs">
-          <span>04 // Jobs &amp; Apps</span>
+          <span>05 // Ranked Jobs &amp; Apps</span>
           <span class="nav-badge" id="badge-jobs">0</span>
         </button>
         <button class="nav-btn" data-view="mailbox">
-          <span>05 // Mailbox &amp; Sent</span>
+          <span>06 // Mailbox &amp; Replies</span>
           <span class="nav-badge" id="badge-mail">0</span>
         </button>
         <button class="nav-btn" data-view="forms">
-          <span>06 // Complex Forms</span>
+          <span>07 // Verified Forms</span>
           <span class="nav-badge" id="badge-forms">0</span>
         </button>
       </nav>
 
       <div class="sidebar-footer">
-        <div><strong>HOST:</strong> 127.0.0.1 (PRIVATE)</div>
+        <div><strong>LOOPBACK:</strong> 127.0.0.1</div>
+        <div id="footer-worker" style="margin-top:4px;">WORKER: CHECKING...</div>
         <div id="footer-datadir" style="margin-top:4px;word-break:break-all;">DATA: ~/.employmaxing</div>
-        <div style="margin-top:8px;">
-          <button class="btn btn-sm btn-lime" onclick="refreshAll()">SYNC STATE</button>
+        <div class="btn-row" style="margin-top:8px;">
+          <button class="btn btn-sm btn-lime" onclick="refreshAll()">SYNC</button>
+          <button class="btn btn-sm btn-yellow" onclick="createBackupNow()">BACKUP</button>
         </div>
       </div>
     </aside>
@@ -62,40 +68,40 @@
       <section id="view-onboarding" class="view-section">
         <div class="top-bar">
           <div>
-            <h1 class="page-title">Get Started // First-Time Setup</h1>
-            <p class="page-sub">Zero CLI required. Drop your resume, confirm auto-pulled info, and sign in to ONE mail provider (2FA-native OAuth2).</p>
+            <h1 class="page-title">Get Started // Verified Profile Setup</h1>
+            <p class="page-sub">Upload your resume, review extracted facts, keep unknown answers explicit (`unknown`), and connect one mail provider.</p>
           </div>
           <div class="btn-row">
-            <button class="btn btn-yellow" onclick="switchView('dashboard')">Skip to Dashboard</button>
+            <button class="btn btn-yellow" onclick="switchView('dashboard')">Go to Decision Centre</button>
           </div>
         </div>
 
         <div class="stepper" id="wizard-stepper">
           <button class="step-pill active" data-step="1" onclick="goWizardStep(1)">Step 1 // Resume &amp; Links</button>
-          <button class="step-pill" data-step="2" onclick="goWizardStep(2)">Step 2 // Verify Info</button>
+          <button class="step-pill" data-step="2" onclick="goWizardStep(2)">Step 2 // Verify &amp; Eligibility</button>
           <button class="step-pill" data-step="3" onclick="goWizardStep(3)">Step 3 // Connect Mail</button>
-          <button class="step-pill" data-step="4" onclick="goWizardStep(4)">Step 4 // Launch</button>
+          <button class="step-pill" data-step="4" onclick="goWizardStep(4)">Step 4 // Start Discovery</button>
         </div>
 
-        <!-- STEP 1: DROP RESUME & LINKS -->
+        <!-- STEP 1 -->
         <div class="wizard-panel active" id="wizard-step-1">
           <div class="card">
             <div class="card-header">
-              <h2 class="card-title">1. Point to Your Resume &amp; Online Links</h2>
-              <span class="tag tag-lime">AUTO-EXTRACTS ALL FIELDS</span>
+              <h2 class="card-title">1. Import Your Resume &amp; Work Links</h2>
+              <span class="tag tag-lime">FACTS LAND IN PENDING REVIEW</span>
             </div>
             <div class="grid-2" style="margin-bottom:16px;">
               <div class="dropzone" id="dz-resume" onclick="document.getElementById('wiz-resume-file').click()">
                 <input type="file" id="wiz-resume-file" accept=".pdf,.docx,.doc,.md,.txt" onchange="handleFilePick(this, 'resume')" />
                 <div class="dropzone-title">Click or Drop Your Resume / CV</div>
-                <div class="mono" style="font-size:0.76rem;margin-top:4px;">Supports PDF, DOCX, Markdown, or TXT</div>
+                <div class="mono" style="font-size:0.76rem;margin-top:4px;">PDF, DOCX, Markdown, or TXT (warns if scanned OCR needed)</div>
                 <div class="dropzone-file" id="dz-resume-label">No file selected yet</div>
               </div>
               <div class="dropzone" id="dz-linkedin" onclick="document.getElementById('wiz-linkedin-file').click()">
                 <input type="file" id="wiz-linkedin-file" accept=".pdf,.zip,.md,.txt" onchange="handleFilePick(this, 'linkedin')" />
-                <div class="dropzone-title">Optional: Drop LinkedIn Profile.pdf / ZIP</div>
-                <div class="mono" style="font-size:0.76rem;margin-top:4px;">LinkedIn &rarr; More &rarr; Save to PDF (for discrepancy audit)</div>
-                <div class="dropzone-file" id="dz-linkedin-label">Optional (can add anytime)</div>
+                <div class="dropzone-title">Optional: LinkedIn Save-to-PDF / ZIP</div>
+                <div class="mono" style="font-size:0.76rem;margin-top:4px;">Used for consistency checks (never auto-approved)</div>
+                <div class="dropzone-file" id="dz-linkedin-label">Optional</div>
               </div>
             </div>
 
@@ -106,11 +112,11 @@
               </div>
               <div>
                 <label class="field-label">GitHub Username or URL</label>
-                <input type="text" id="wiz-github" placeholder="e.g. subsurfmod (pulls stars &amp; repos)" />
+                <input type="text" id="wiz-github" placeholder="Optional" />
               </div>
               <div>
-                <label class="field-label">Personal Website / Portfolio URL</label>
-                <input type="url" id="wiz-website" placeholder="https://yoursite.dev" />
+                <label class="field-label">Portfolio / Personal Website URL</label>
+                <input type="url" id="wiz-website" placeholder="https://yourportfolio.example" />
               </div>
             </div>
 
@@ -122,40 +128,40 @@
             </details>
 
             <div class="btn-row" style="margin-top:14px;">
-              <button class="btn btn-lime" onclick="wizardExtractStep1()">Pull My Info From Resume &amp; Links &rarr;</button>
-              <button class="btn" onclick="goWizardStep(2)">Already Uploaded? Go to Step 2</button>
+              <button class="btn btn-lime" onclick="wizardExtractStep1()">Extract Candidate Facts &rarr;</button>
+              <button class="btn" onclick="goWizardStep(2)">Continue to Step 2</button>
             </div>
           </div>
         </div>
 
-        <!-- STEP 2: VERIFY AUTO-PULLED PROFILE & FIRST-TIME REQUIREMENTS -->
+        <!-- STEP 2: SAFE EXPLICIT DEFAULTS (NO ASSUMED COUNTRY / WORK AUTH / SPONSORSHIP!) -->
         <div class="wizard-panel" id="wizard-step-2">
           <div id="wiz-extract-banner"></div>
           <div class="card">
             <div class="card-header">
-              <h2 class="card-title">2. Verify Pulled Details &amp; First-Time Requirements</h2>
-              <span class="tag tag-yellow">PRE-FILLED FROM YOUR RESUME</span>
+              <h2 class="card-title">2. Confirm Identity, Preferences &amp; Eligibility</h2>
+              <span class="tag tag-yellow">UNANSWERED FIELDS STAY UNKNOWN</span>
             </div>
             <div class="form-grid">
               <div>
                 <label class="field-label">Full Name</label>
-                <input type="text" id="w2-name" placeholder="Alex Mercer" />
+                <input type="text" id="w2-name" placeholder="Leave blank if not ready" />
               </div>
               <div>
                 <label class="field-label">Email Address</label>
-                <input type="email" id="w2-email" placeholder="alex@example.com" />
+                <input type="email" id="w2-email" placeholder="you@example.com" />
               </div>
               <div>
-                <label class="field-label">Phone</label>
-                <input type="text" id="w2-phone" placeholder="(415) 555-0192" />
+                <label class="field-label">Phone (International OK)</label>
+                <input type="text" id="w2-phone" placeholder="+91 98400 12345 or (415) 555-0192" />
               </div>
               <div>
-                <label class="field-label">City / Metro</label>
-                <input type="text" id="w2-city" placeholder="San Francisco, CA" />
+                <label class="field-label">City / Region</label>
+                <input type="text" id="w2-city" placeholder="e.g. Bengaluru, London, San Francisco" />
               </div>
               <div>
-                <label class="field-label">Country</label>
-                <input type="text" id="w2-country" value="United States" />
+                <label class="field-label">Country (Not Assumed!)</label>
+                <input type="text" id="w2-country" value="" placeholder="e.g. India, United Kingdom, United States" />
               </div>
               <div>
                 <label class="field-label">LinkedIn URL</label>
@@ -172,32 +178,34 @@
             </div>
 
             <div style="border-top:2px solid #111;padding-top:14px;margin-top:6px;">
-              <div style="font-weight:900;text-transform:uppercase;margin-bottom:10px;">Job Search Targets &amp; Knockout-Safe Form Defaults</div>
+              <div style="font-weight:900;text-transform:uppercase;margin-bottom:10px;">Career Direction &amp; Hard Eligibility Constraints</div>
               <div class="form-grid">
                 <div>
-                  <label class="field-label">Target Roles (Comma-Separated)</label>
-                  <input type="text" id="w2-roles" placeholder="Staff Backend Engineer, Platform Engineer" />
+                  <label class="field-label">Target Role Families (Comma-Separated)</label>
+                  <input type="text" id="w2-roles" placeholder="Senior Product Designer, Staff Backend Engineer" />
                 </div>
                 <div>
-                  <label class="field-label">Work Location Preference</label>
+                  <label class="field-label">Preferred Work Mode</label>
                   <select id="w2-loc-pref">
+                    <option value="">Unspecified / Review Per Role</option>
                     <option value="Remote">Remote</option>
+                    <option value="Remote or Hybrid">Remote or Hybrid</option>
                     <option value="Hybrid">Hybrid</option>
                     <option value="Onsite">Onsite</option>
-                    <option value="Remote or Hybrid">Remote or Hybrid</option>
                   </select>
                 </div>
                 <div>
-                  <label class="field-label">Minimum Salary Floor</label>
-                  <input type="text" id="w2-salary" placeholder="$180,000" />
+                  <label class="field-label">Minimum Salary Floor (Optional)</label>
+                  <input type="text" id="w2-salary" placeholder="Leave blank if flexible" />
                 </div>
                 <div>
-                  <label class="field-label">Dealbreakers (Comma-Separated)</label>
-                  <input type="text" id="w2-dealbreakers" placeholder="No staffing agencies, no crypto" />
+                  <label class="field-label">Salary Currency</label>
+                  <input type="text" id="w2-salary-currency" placeholder="e.g. INR, USD, GBP, EUR" />
                 </div>
                 <div>
-                  <label class="field-label">Authorized to Work?</label>
+                  <label class="field-label">Authorized to Work in Target Country?</label>
                   <select id="w2-work-auth">
+                    <option value="unknown" selected>Unknown / Ask Per Application</option>
                     <option value="Yes">Yes</option>
                     <option value="No">No</option>
                   </select>
@@ -205,25 +213,27 @@
                 <div>
                   <label class="field-label">Require Visa Sponsorship?</label>
                   <select id="w2-sponsorship">
+                    <option value="unknown" selected>Unknown / Ask Per Application</option>
                     <option value="No">No</option>
                     <option value="Yes">Yes</option>
                   </select>
                 </div>
                 <div>
-                  <label class="field-label">Notice Period / Earliest Start</label>
-                  <input type="text" id="w2-notice" value="2 weeks from offer acceptance" />
+                  <label class="field-label">Notice Period / Availability</label>
+                  <input type="text" id="w2-notice" value="" placeholder="e.g. Immediate or 30 days" />
                 </div>
                 <div>
-                  <label class="field-label">EEO Voluntary Disclosures</label>
-                  <input type="text" id="w2-eeo" value="Decline to self-identify" />
+                  <label class="field-label">Dealbreakers (Comma-Separated)</label>
+                  <input type="text" id="w2-dealbreakers" placeholder="Optional" />
                 </div>
               </div>
+              <input type="hidden" id="w2-eeo" value="Decline to self-identify" />
             </div>
 
             <div style="margin:12px 0;padding:12px;border:2px solid #111;background:#FFFDF0;">
               <label style="display:flex;align-items:center;gap:10px;cursor:pointer;font-weight:800;">
-                <input type="checkbox" id="w2-approve-all" checked style="width:18px;height:18px;" />
-                <span>Approve all extracted resume &amp; link facts now (you can still edit or exclude any individual fact anytime in 02 // Info &amp; Consent)</span>
+                <input type="checkbox" id="w2-approve-all" style="width:18px;height:18px;" />
+                <span>Also approve all currently extracted resume facts now (leave unchecked to review each fact individually in 02 // Info &amp; Consent)</span>
               </label>
             </div>
 
@@ -231,22 +241,22 @@
 
             <div class="btn-row">
               <button class="btn" onclick="goWizardStep(1)">&larr; Back</button>
-              <button class="btn btn-lime" onclick="wizardSaveStep2()">Save Profile &amp; Connect Mail &rarr;</button>
+              <button class="btn btn-lime" onclick="wizardSaveStep2()">Create Profile Snapshot &amp; Continue &rarr;</button>
             </div>
           </div>
         </div>
 
-        <!-- STEP 3: CONNECT ONE MAIL PROVIDER (OAUTH2 / 2FA NATIVE) -->
+        <!-- STEP 3: CONNECT ONE MAIL PROVIDER -->
         <div class="wizard-panel" id="wizard-step-3">
           <div class="card">
             <div class="card-header">
-              <h2 class="card-title">3. Connect ONE Mail Provider (2FA-Safe OAuth2)</h2>
-              <span class="tag tag-blue">SINGLE PROVIDER ONLY</span>
+              <h2 class="card-title">3. Connect ONE Mail Provider (Optional)</h2>
+              <span class="tag tag-blue">DRAFT-ONLY APPROVAL BY DEFAULT</span>
             </div>
             <div id="wiz-mail-mount"></div>
             <div class="btn-row" style="margin-top:18px;border-top:2px solid #111;padding-top:14px;">
               <button class="btn" onclick="goWizardStep(2)">&larr; Back</button>
-              <button class="btn btn-lime" onclick="goWizardStep(4)">Finish Setup &rarr;</button>
+              <button class="btn btn-lime" onclick="goWizardStep(4)">Continue to Employer Discovery &rarr;</button>
             </div>
           </div>
         </div>
@@ -255,36 +265,36 @@
         <div class="wizard-panel" id="wizard-step-4">
           <div class="card">
             <div class="card-header">
-              <h2 class="card-title">4. You're Ready to Employmax!</h2>
-              <span class="tag tag-lime">ALL SYSTEMS GO</span>
+              <h2 class="card-title">4. Profile Ready — Add Target Employers &amp; Start Job Hunt</h2>
+              <span class="tag tag-lime">EVIDENCE-FIRST V2</span>
             </div>
             <div class="banner ok">
-              <span>Your Master Profile, ATS Form Defaults, Preferences, and Transparency Ledger are saved locally in ~/.employmaxing — zero CLI required from here.</span>
+              <span>Your versioned Candidate Profile Snapshot is saved locally. Next: add your target employers in <strong>04 // Employers &amp; Sources</strong> to monitor their live Greenhouse, Lever, Ashby, or JSON-LD job boards!</span>
             </div>
             <div class="btn-row">
-              <button class="btn btn-black" onclick="switchView('dashboard')">Open Command Overview</button>
-              <button class="btn btn-coral" onclick="switchView('profile')">Audit LinkedIn vs. Resume</button>
-              <button class="btn btn-lime" onclick="switchView('jobs')">Find &lt;48h Fresh Jobs</button>
-              <button class="btn btn-blue" onclick="switchView('mailbox')">Open Mailbox &amp; Replies</button>
+              <button class="btn btn-lime" onclick="switchView('sources')">Add Target Employers &amp; Sources &rarr;</button>
+              <button class="btn btn-yellow" onclick="switchView('consent')">Review Individual Facts</button>
+              <button class="btn btn-black" onclick="switchView('dashboard')">Open Decision Centre</button>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- 01 // OVERVIEW -->
+      <!-- 01 // DECISION CENTRE & CAREER ANALYTICS -->
       <section id="view-dashboard" class="view-section active">
         <div class="top-bar">
           <div>
-            <h1 class="page-title">Command Overview</h1>
-            <p class="page-sub">Full visibility into every fact used, every email sent, every reply received, and every ATS form planned.</p>
+            <h1 class="page-title">Career Decision Centre</h1>
+            <p class="page-sub">Automated employer discovery, evidence-backed fit &amp; eligibility, separate job vs. application tracking, and conversion analytics.</p>
           </div>
           <div class="btn-row">
-            <button class="btn btn-black" onclick="switchView('onboarding')">First-Time Setup</button>
-            <button class="btn btn-yellow" onclick="switchView('consent')">Review Planned Info</button>
-            <button class="btn btn-lime" onclick="scanInboxNow()">Scan Mailbox Now</button>
+            <button class="btn btn-lime" onclick="triggerDiscoveryRun()">Start / Resume Job Scan</button>
+            <button class="btn btn-yellow" onclick="switchView('sources')">Manage Employers</button>
+            <button class="btn btn-blue" onclick="scanInboxNow()">Scan Mailbox</button>
           </div>
         </div>
 
+        <div id="worker-status-banner"></div>
         <div id="dashboard-alerts"></div>
 
         <div class="kpi-grid">
@@ -296,36 +306,54 @@
             <div class="kpi-label">Pending Consent</div>
             <div class="kpi-value" id="kpi-pending-facts">0</div>
           </div>
-          <div class="kpi-card" style="cursor:pointer;" onclick="jumpToJobs('potential')">
-            <div class="kpi-label">Potential Jobs</div>
-            <div class="kpi-value" id="kpi-potential-jobs">0</div>
+          <div class="kpi-card" style="cursor:pointer;" onclick="switchView('sources')">
+            <div class="kpi-label">Active Sources</div>
+            <div class="kpi-value" id="kpi-sources">0</div>
           </div>
-          <div class="kpi-card bg-lime" style="cursor:pointer;" onclick="jumpToJobs('applied')">
-            <div class="kpi-label">Jobs Applied To</div>
+          <div class="kpi-card bg-lime" style="cursor:pointer;" onclick="jumpToJobs('strong')">
+            <div class="kpi-label">Tier A/B Matches</div>
+            <div class="kpi-value" id="kpi-strong-matches">0</div>
+          </div>
+          <div class="kpi-card" style="cursor:pointer;" onclick="jumpToJobs('potential')">
+            <div class="kpi-label">Verified Active</div>
+            <div class="kpi-value" id="kpi-verified-active">0</div>
+          </div>
+          <div class="kpi-card bg-blue" style="cursor:pointer;" onclick="jumpToJobs('applied')">
+            <div class="kpi-label">Submitted Apps</div>
             <div class="kpi-value" id="kpi-applied-jobs">0</div>
           </div>
           <div class="kpi-card bg-mint" style="cursor:pointer;" onclick="jumpToJobs('interviews')">
-            <div class="kpi-label">Active Interviews</div>
+            <div class="kpi-label">Interviews</div>
             <div class="kpi-value" id="kpi-interviews">0</div>
-          </div>
-          <div class="kpi-card bg-blue" style="cursor:pointer;" onclick="jumpToEmails('outbound_sent')">
-            <div class="kpi-label">Mails Sent</div>
-            <div class="kpi-value" id="kpi-sent">0</div>
           </div>
           <div class="kpi-card bg-violet" style="cursor:pointer;" onclick="jumpToEmails('inbound_reply')">
             <div class="kpi-label">Inbox Replies</div>
             <div class="kpi-value" id="kpi-replies">0</div>
           </div>
-          <div class="kpi-card bg-coral" style="cursor:pointer;" onclick="switchView('forms')">
-            <div class="kpi-label">Forms Awaiting OK</div>
-            <div class="kpi-value" id="kpi-forms">0</div>
+        </div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">Application Conversion Funnel</h2>
+              <span class="tag tag-black">REAL OUTCOME LEARNING</span>
+            </div>
+            <div id="analytics-funnel-mount"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">Active Integrations &amp; Data Disclosure</h2>
+              <span class="tag tag-yellow">LOCAL-FIRST TRANSPARENCY</span>
+            </div>
+            <div id="integrations-disclosure-mount"></div>
           </div>
         </div>
 
         <div class="card">
           <div class="card-header">
             <h2 class="card-title">Transparency Activity Log</h2>
-            <span class="tag tag-black">LIVE AUDIT TRAIL</span>
+            <span class="tag tag-black">AUDIT TRAIL</span>
           </div>
           <div class="table-wrap">
             <table>
@@ -338,12 +366,12 @@
         </div>
       </section>
 
-      <!-- 02 // INFO & CONSENT LEDGER -->
+      <!-- 02 // INFO & VERSIONED CONSENT LEDGER -->
       <section id="view-consent" class="view-section">
         <div class="top-bar">
           <div>
-            <h1 class="page-title">Information &amp; Consent Ledger</h1>
-            <p class="page-sub">Nothing marked PENDING REVIEW is ever inserted into a resume, email, or application form until you approve it.</p>
+            <h1 class="page-title">Versioned Information &amp; Consent Ledger</h1>
+            <p class="page-sub">Changed fact values automatically create a new revision and reset approval. Revoking a fact flags unsent drafts &amp; form plans.</p>
           </div>
           <div class="btn-row">
             <button class="btn btn-lime" onclick="approveAllFacts()">Approve All Pending</button>
@@ -352,8 +380,8 @@
 
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Upload &amp; Discover Additional Info (Resume, LinkedIn, GitHub, Portfolio)</h2>
-            <span class="tag tag-yellow">NEW DISCOVERIES LAND IN PENDING</span>
+            <h2 class="card-title">Import Additional Sources (Resume, LinkedIn, GitHub, Website)</h2>
+            <span class="tag tag-yellow">LANDS IN PENDING REVIEW</span>
           </div>
           <div class="form-grid">
             <div>
@@ -366,34 +394,35 @@
             </div>
             <div>
               <label class="field-label">GitHub Username or URL</label>
-              <input type="text" id="enrich-github" placeholder="subsurfmod" />
+              <input type="text" id="enrich-github" placeholder="Optional" />
             </div>
             <div>
-              <label class="field-label">Personal Website / Portfolio URL</label>
-              <input type="url" id="enrich-website" placeholder="https://yoursite.dev" />
+              <label class="field-label">Portfolio / Website URL</label>
+              <input type="url" id="enrich-website" placeholder="https://..." />
             </div>
           </div>
-          <button class="btn btn-black" onclick="runEnrichment()">Run Transparent Discovery</button>
+          <button class="btn btn-black" onclick="runEnrichment()">Run Discovery</button>
         </div>
 
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Discovered &amp; Planned Personal Facts</h2>
+            <h2 class="card-title">Candidate Facts &amp; Usage Scopes</h2>
             <div class="subtabs" id="fact-filter-tabs" style="margin-bottom:0;">
               <button class="subtab active" data-filter="all" onclick="filterFacts('all', this)">All</button>
               <button class="subtab" data-filter="pending_review" onclick="filterFacts('pending_review', this)">Pending Review</button>
               <button class="subtab" data-filter="approved" onclick="filterFacts('approved', this)">Approved</button>
-              <button class="subtab" data-filter="rejected" onclick="filterFacts('rejected', this)">Rejected</button>
+              <button class="subtab" data-filter="rejected" onclick="filterFacts('rejected', this)">Rejected / Revoked</button>
             </div>
           </div>
+          <div id="fact-versions-box"></div>
           <div class="table-wrap">
             <table>
               <thead>
                 <tr>
-                  <th>ID</th>
+                  <th>ID / Ver</th>
                   <th>Category &amp; Key</th>
-                  <th>Information Value (Editable)</th>
-                  <th>Source &amp; Planned Usage</th>
+                  <th>Value (Edits Create New Version)</th>
+                  <th>Source &amp; Permitted Scopes</th>
                   <th>Status</th>
                   <th>Actions</th>
                 </tr>
@@ -411,37 +440,38 @@
             <div>
               <label class="field-label">Category</label>
               <select id="new-fact-cat">
-                <option value="achievement">Achievement (XYZ Metric)</option>
+                <option value="achievement">Achievement</option>
                 <option value="skill">Skill / Tool</option>
+                <option value="work_history">Work History</option>
                 <option value="contact">Contact Detail</option>
-                <option value="form_default">Form Fill Default (Work Auth / Notice)</option>
+                <option value="form_default">Form Default (Work Auth / Notice)</option>
                 <option value="social_link">Social / Portfolio Link</option>
                 <option value="preference">Job Preference</option>
               </select>
             </div>
             <div>
               <label class="field-label">Fact Key</label>
-              <input type="text" id="new-fact-key" placeholder="e.g. work_authorization or win_revenue" />
+              <input type="text" id="new-fact-key" placeholder="e.g. work_authorization or figma_systems" />
             </div>
             <div>
-              <label class="field-label">Planned Usage</label>
-              <input type="text" id="new-fact-usage" value="resume,outreach_mail,form_fill" />
+              <label class="field-label">Permitted Scopes</label>
+              <input type="text" id="new-fact-usage" value="resume,cover_letter,application_form,recruiter_email" />
             </div>
           </div>
           <div style="margin-bottom:12px;">
             <label class="field-label">Fact Value</label>
-            <input type="text" id="new-fact-val" placeholder="Exact verified detail to include..." />
+            <input type="text" id="new-fact-val" placeholder="Exact verified detail..." />
           </div>
           <button class="btn btn-lime" onclick="addCustomFact()">Save Approved Fact</button>
         </div>
       </section>
 
-      <!-- 03 // MASTER PROFILE & LINKEDIN AUDITOR -->
+      <!-- 03 // MASTER PROFILE, PORTFOLIO & LINKEDIN -->
       <section id="view-profile" class="view-section">
         <div class="top-bar">
           <div>
-            <h1 class="page-title">Master Profile &amp; LinkedIn Auditor</h1>
-            <p class="page-sub">Your compiled user-approved career profile + 12-point LinkedIn discrepancy &amp; recruiter turn-off fixer.</p>
+            <h1 class="page-title">Master Profile, Portfolio &amp; Consistency</h1>
+            <p class="page-sub">Approved profile snapshot, Portfolio Item Registry (matched per job), and LinkedIn vs. Resume consistency check.</p>
           </div>
         </div>
 
@@ -456,113 +486,248 @@
 
           <div class="card">
             <div class="card-header">
-              <h2 class="card-title">LinkedIn Discrepancy &amp; Turn-Off Audit</h2>
-              <span class="tag tag-coral">DATES / TITLES / #OPENTOWORK / SEO</span>
-            </div>
-            <div style="margin-bottom:10px;">
-              <label class="field-label">Upload LinkedIn Save-to-PDF or Data Export ZIP</label>
-              <input type="file" id="li-audit-file" accept=".pdf,.zip,.md,.txt" />
-            </div>
-            <div style="margin-bottom:10px;">
-              <label class="field-label">Or Paste Full LinkedIn Profile Text</label>
-              <textarea id="li-audit-text" placeholder="Paste your LinkedIn Headline, About, Experience dates/titles, Skills, and URL..."></textarea>
-            </div>
-            <button class="btn btn-coral" onclick="runLinkedInAudit()">Audit LinkedIn vs. Resume &amp; Serve Fixes</button>
-            <div id="li-audit-output" style="margin-top:16px;"></div>
-          </div>
-        </div>
-      </section>
-
-      <!-- 04 // JOBS & CUSTOM APPLICATIONS -->
-      <section id="view-jobs" class="view-section">
-        <div class="top-bar">
-          <div>
-            <h1 class="page-title">Potential Jobs &amp; Custom Applications</h1>
-            <p class="page-sub">&lt;48h Direct ATS Radar, Ghost-Job Risk Filter, Tailored &gt;=85-Score Resumes, and PDF/DOCX Downloads.</p>
-          </div>
-        </div>
-
-        <div class="grid-2">
-          <div class="card">
-            <div class="card-header">
-              <h2 class="card-title">Custom Job Input &amp; Ghost-Job Triage</h2>
-              <span class="tag tag-lime">CUSTOM APPLICATION</span>
+              <h2 class="card-title">Portfolio &amp; Work Samples Registry</h2>
+              <span class="tag tag-blue">AUTO-MATCHED TO ROLES</span>
             </div>
             <div class="form-grid">
+              <div><label class="field-label">Project / Sample Title</label><input type="text" id="pf-title" placeholder="Design System v3 / Distributed Scheduler" /></div>
+              <div><label class="field-label">URL or Local File</label><input type="text" id="pf-url" placeholder="https://..." /></div>
+              <div><label class="field-label">Your Role</label><input type="text" id="pf-role" placeholder="Lead Designer / Author" /></div>
+              <div><label class="field-label">Tools &amp; Skills (CSV)</label><input type="text" id="pf-tools" placeholder="Figma, Storyboarding, Go, Kubernetes" /></div>
+              <div><label class="field-label">Relevant Job Families (CSV)</label><input type="text" id="pf-families" placeholder="Product Design, Motion, Platform" /></div>
               <div>
-                <label class="field-label">Company</label>
-                <input type="text" id="job-company" placeholder="Stripe" />
-              </div>
-              <div>
-                <label class="field-label">Role Title</label>
-                <input type="text" id="job-role" placeholder="Staff Backend Engineer" />
-              </div>
-              <div>
-                <label class="field-label">Direct ATS URL</label>
-                <div style="display:flex;gap:6px;">
-                  <input type="url" id="job-url" placeholder="https://jobs.ashbyhq.com/..." />
-                  <button type="button" class="btn btn-sm btn-yellow" onclick="fetchJobUrl()" style="white-space:nowrap;">Fetch URL</button>
-                </div>
-              </div>
-              <div id="job-fetch-result" style="grid-column:1 / -1;"></div>
-              <div>
-                <label class="field-label">Location / Remote</label>
-                <input type="text" id="job-location" placeholder="Remote, US" />
-              </div>
-              <div>
-                <label class="field-label">Days Old</label>
-                <input type="number" id="job-days" value="1" min="0" />
-              </div>
-              <div>
-                <label class="field-label">Initial Stage</label>
-                <select id="job-stage">
-                  <option value="Discovered">Potential (Discovered)</option>
-                  <option value="Saved">Potential (Saved)</option>
-                  <option value="Applied">Already Applied</option>
+                <label class="field-label">Permission to Share</label>
+                <select id="pf-perm">
+                  <option value="approved">Approved to Share</option>
+                  <option value="ask_first">Hold / Ask First</option>
                 </select>
               </div>
             </div>
             <div style="margin-bottom:10px;">
-              <label class="field-label">Job Posting Description (For Ghost Audit, XYZ Keywords &amp; Salary Anchor)</label>
-              <textarea id="job-posting" placeholder="Paste full job description including salary range if posted..."></textarea>
+              <label class="field-label">Contribution &amp; Verified Outcome</label>
+              <input type="text" id="pf-results" placeholder="Brief summary of your exact contribution and result..." />
             </div>
-            <div style="margin-bottom:12px;">
-              <label class="field-label">Custom Notes / Referral Contact / Special Focus</label>
-              <input type="text" id="job-notes" placeholder="e.g. Referred by Jane Doe; emphasize Kubernetes &amp; Go latency wins" />
-            </div>
-            <div class="btn-row">
-              <button class="btn btn-lime" onclick="addJob(false)">Add Custom Job</button>
-              <button class="btn btn-blue" onclick="addJob(true)">Add &amp; Build Form Plan</button>
-            </div>
-          </div>
-
-          <div class="card">
-            <div class="card-header">
-              <h2 class="card-title">&lt;48h Direct ATS Fresh-Job Radar</h2>
-              <span class="tag tag-blue">3x–5x EARLY-APPLY BOOST</span>
-            </div>
-            <div class="form-grid">
-              <div>
-                <label class="field-label">Target Roles (Comma-Separated)</label>
-                <input type="text" id="dork-roles" value="Staff Software Engineer, Platform Engineer" />
-              </div>
-              <div>
-                <label class="field-label">Location</label>
-                <input type="text" id="dork-loc" value="Remote" />
-              </div>
-            </div>
-            <button class="btn btn-blue" onclick="loadDorks()">Generate Fresh &lt;48h ATS Searches</button>
-            <div id="dorks-output" style="margin-top:14px;"></div>
+            <button class="btn btn-lime" onclick="addPortfolioItem()">Save Portfolio Sample</button>
+            <div id="portfolio-list-mount" style="margin-top:14px;"></div>
           </div>
         </div>
 
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Potential Jobs &amp; Jobs Applied To</h2>
+            <h2 class="card-title">LinkedIn vs. Resume Consistency Check</h2>
+            <span class="tag tag-coral">DATES / TITLES / SLUG / KEYWORDS</span>
+          </div>
+          <div class="grid-2">
+            <div>
+              <label class="field-label">Upload LinkedIn Save-to-PDF or ZIP</label>
+              <input type="file" id="li-audit-file" accept=".pdf,.zip,.md,.txt" />
+            </div>
+            <div>
+              <label class="field-label">Or Paste LinkedIn Text</label>
+              <textarea id="li-audit-text" style="min-height:70px;" placeholder="Paste Headline, About, and Experience..."></textarea>
+            </div>
+          </div>
+          <button class="btn btn-coral" onclick="runLinkedInAudit()">Run Consistency Check</button>
+          <div id="li-audit-output" style="margin-top:14px;"></div>
+        </div>
+      </section>
+
+      <!-- 04 // EMPLOYERS & JOB-SOURCE REGISTRY -->
+      <section id="view-sources" class="view-section">
+        <div class="top-bar">
+          <div>
+            <h1 class="page-title">Target Employers &amp; Job Sources</h1>
+            <p class="page-sub">Persistent Greenhouse, Lever (Global &amp; EU), Ashby, and Schema.org `JobPosting` JSON-LD board connectors.</p>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-lime" onclick="triggerDiscoveryRun()">Scan All Enabled Sources</button>
+            <button class="btn btn-yellow" id="btn-pause-resume" onclick="toggleDiscoveryPause()">Pause Scheduled Scans</button>
+          </div>
+        </div>
+
+        <div id="source-action-result"></div>
+
+        <div class="grid-2">
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">1. Add Target Employer &amp; Auto-Detect Board</h2>
+              <span class="tag tag-lime">1-PAGE SAFE PROBE</span>
+            </div>
+            <div class="form-grid">
+              <div>
+                <label class="field-label">Employer Name</label>
+                <input type="text" id="emp-name" placeholder="e.g. Stripe, Linear, Anthropic" />
+              </div>
+              <div>
+                <label class="field-label">Careers or ATS Board URL</label>
+                <input type="url" id="emp-careers-url" placeholder="https://jobs.ashbyhq.com/linear or https://company.com/careers" />
+              </div>
+              <div>
+                <label class="field-label">Company Domain (Optional)</label>
+                <input type="text" id="emp-domain" placeholder="linear.app" />
+              </div>
+              <div>
+                <label class="field-label">Target Priority</label>
+                <select id="emp-priority">
+                  <option value="high">High (Every 6h)</option>
+                  <option value="medium" selected>Medium (Every 12h)</option>
+                  <option value="low">Low (Every 24h)</option>
+                  <option value="excluded">Excluded</option>
+                </select>
+              </div>
+            </div>
+            <button class="btn btn-lime" onclick="addEmployerAndDetect()">Save Employer &amp; Auto-Detect Job Source &rarr;</button>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2 class="card-title">2. Configure Job-Board Connector Directly</h2>
+              <span class="tag tag-blue">GREENHOUSE / LEVER / ASHBY / JSON-LD</span>
+            </div>
+            <div class="form-grid">
+              <div>
+                <label class="field-label">Employer</label>
+                <select id="src-employer-id"><option value="">— Add or select employer —</option></select>
+              </div>
+              <div>
+                <label class="field-label">Connector Type</label>
+                <select id="src-type">
+                  <option value="ashby">Ashby (Board Name)</option>
+                  <option value="greenhouse">Greenhouse (Board Token)</option>
+                  <option value="lever">Lever (Site Slug)</option>
+                  <option value="jsonld">Career Page JSON-LD</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label">Board Token / Slug / Domain</label>
+                <input type="text" id="src-key" placeholder="e.g. stripe, anthropic, linear" />
+              </div>
+              <div>
+                <label class="field-label">Region / Instance</label>
+                <select id="src-region">
+                  <option value="global">Global</option>
+                  <option value="eu">EU (api.eu.lever.co)</option>
+                </select>
+              </div>
+            </div>
+            <div style="margin-bottom:12px;">
+              <label class="field-label">Careers Page URL (Required for JSON-LD; Optional Otherwise)</label>
+              <input type="url" id="src-base-url" placeholder="https://..." />
+            </div>
+            <button class="btn btn-blue" onclick="addSourceDirect()">Save &amp; Test Connector</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Configured Job Sources &amp; Health</h2>
+            <span class="tag tag-black">EMPTY != BROKEN</span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Employer &amp; Connector</th>
+                  <th>State</th>
+                  <th>Cadence</th>
+                  <th>Last Scan / Error</th>
+                  <th>Actions</th>
+                </tr>
+              </thead>
+              <tbody id="sources-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Recent Source Scan Runs (`source_runs`)</h2>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Started</th>
+                  <th>Source</th>
+                  <th>Status</th>
+                  <th>Seen / New / Updated / Dup</th>
+                  <th>Duration / Details</th>
+                </tr>
+              </thead>
+              <tbody id="source-runs-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- 05 // RANKED DISCOVERY QUEUE & SEPARATE APPLICATIONS -->
+      <section id="view-jobs" class="view-section">
+        <div class="top-bar">
+          <div>
+            <h1 class="page-title">Ranked Jobs &amp; Application Pipeline</h1>
+            <p class="page-sub">Explainable Fit Tiers (A/B/C/D/Hold), Separate Eligibility &amp; Activity Evidence, and Manual URL Import.</p>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-lime" onclick="rematchAllJobs()">Re-Score All Matches</button>
+          </div>
+        </div>
+
+        <details class="brutal-details" style="background:#FFF;padding:14px;">
+          <summary>+ Manual Single Job URL Import &amp; Browser Search Links</summary>
+          <div class="grid-2" style="margin-top:12px;">
+            <div>
+              <div class="form-grid">
+                <div><label class="field-label">Company</label><input type="text" id="job-company" placeholder="Stripe" /></div>
+                <div><label class="field-label">Role Title</label><input type="text" id="job-role" placeholder="Staff Engineer" /></div>
+                <div style="grid-column:1 / -1;">
+                  <label class="field-label">Direct Posting URL</label>
+                  <div style="display:flex;gap:6px;">
+                    <input type="url" id="job-url" placeholder="https://jobs.ashbyhq.com/..." />
+                    <button type="button" class="btn btn-sm btn-yellow" onclick="fetchJobUrl()">Fetch URL</button>
+                  </div>
+                </div>
+                <div id="job-fetch-result" style="grid-column:1 / -1;"></div>
+                <div><label class="field-label">Location</label><input type="text" id="job-location" placeholder="Remote - India" /></div>
+                <div>
+                  <label class="field-label">Initial Pipeline Status</label>
+                  <select id="job-stage">
+                    <option value="Discovered">Discovered</option>
+                    <option value="Shortlisted">Shortlisted</option>
+                    <option value="Submitted">Already Submitted</option>
+                  </select>
+                </div>
+              </div>
+              <input type="hidden" id="job-days" value="" />
+              <div style="margin-bottom:10px;">
+                <label class="field-label">Job Description</label>
+                <textarea id="job-posting" style="min-height:90px;" placeholder="Paste full job description..."></textarea>
+              </div>
+              <input type="hidden" id="job-notes" value="" />
+              <div class="btn-row">
+                <button class="btn btn-sm btn-lime" onclick="addJob(false)">Import &amp; Score Job</button>
+                <button class="btn btn-sm btn-blue" onclick="addJob(true)">Import &amp; Build Form Plan</button>
+              </div>
+            </div>
+            <div>
+              <div style="font-weight:900;text-transform:uppercase;margin-bottom:8px;">Manual Browser Search Links (User-Led Exploration)</div>
+              <div class="form-grid">
+                <div><label class="field-label">Roles</label><input type="text" id="dork-roles" value="Senior Designer, Motion Designer" /></div>
+                <div><label class="field-label">Location</label><input type="text" id="dork-loc" value="Remote" /></div>
+              </div>
+              <button class="btn btn-sm btn-blue" onclick="loadDorks()">Generate Manual Search Links</button>
+              <div id="dorks-output" style="margin-top:10px;"></div>
+            </div>
+          </div>
+        </details>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">Ranked Opportunity Queue</h2>
             <div class="subtabs" id="job-filter-tabs" style="margin-bottom:0;">
               <button class="subtab active" data-jfilter="all" onclick="filterJobs('all', this)">All (<span id="cnt-jobs-all">0</span>)</button>
-              <button class="subtab" data-jfilter="potential" onclick="filterJobs('potential', this)">Potential to Apply (<span id="cnt-jobs-potential">0</span>)</button>
-              <button class="subtab" data-jfilter="applied" onclick="filterJobs('applied', this)">Jobs Applied To (<span id="cnt-jobs-applied">0</span>)</button>
+              <button class="subtab" data-jfilter="strong" onclick="filterJobs('strong', this)">Tier A/B Matches (<span id="cnt-jobs-strong">0</span>)</button>
+              <button class="subtab" data-jfilter="potential" onclick="filterJobs('potential', this)">Queue (<span id="cnt-jobs-potential">0</span>)</button>
+              <button class="subtab" data-jfilter="applied" onclick="filterJobs('applied', this)">Submitted (<span id="cnt-jobs-applied">0</span>)</button>
               <button class="subtab" data-jfilter="interviews" onclick="filterJobs('interviews', this)">Interviews &amp; Offers (<span id="cnt-jobs-interviews">0</span>)</button>
             </div>
           </div>
@@ -570,10 +735,10 @@
             <table>
               <thead>
                 <tr>
-                  <th>Company &amp; Role</th>
-                  <th>Priority / Ghost Risk</th>
-                  <th>Stage</th>
-                  <th>ATS / Salary</th>
+                  <th>Role, Employer &amp; Dates</th>
+                  <th>Fit Tier &amp; Eligibility</th>
+                  <th>Job Activity Status</th>
+                  <th>Application Status</th>
                   <th>Actions</th>
                 </tr>
               </thead>
@@ -584,23 +749,23 @@
 
         <div class="card" id="job-inspector-card" style="display:none;">
           <div class="card-header">
-            <h2 class="card-title" id="inspector-title">Custom Application Inspector</h2>
+            <h2 class="card-title" id="inspector-title">Opportunity &amp; Match Evidence Inspector</h2>
             <div class="btn-row" id="inspector-downloads"></div>
           </div>
           <div id="inspector-body"></div>
         </div>
       </section>
 
-      <!-- 05 // MAILBOX & SENT LOG -->
+      <!-- 06 // MAILBOX & REPLIES -->
       <section id="view-mailbox" class="view-section">
         <div class="top-bar">
           <div>
-            <h1 class="page-title">Mailbox, Replies &amp; Sent Mail</h1>
-            <p class="page-sub">2FA-safe Single-Provider OAuth2 (Google / Microsoft / Yahoo) + Proton Bridge + Custom Mail API.</p>
+            <h1 class="page-title">Mailbox, Replies &amp; Follow-Ups</h1>
+            <p class="page-sub">Exact-address thread linking, explainable reply classification, and job-specific follow-up drafts (approval required).</p>
           </div>
           <div class="btn-row">
             <button class="btn btn-lime" onclick="scanInboxNow()">Scan Inbox Now</button>
-            <button class="btn btn-blue" onclick="runFollowupCheck()">Check Day 3 / 7 Follow-Ups</button>
+            <button class="btn btn-blue" onclick="runFollowupCheck()">Draft Due Follow-Ups</button>
             <button class="btn btn-yellow" onclick="sendApprovedNow(true)">Dry-Run Approved</button>
             <button class="btn btn-black" onclick="sendApprovedNow(false)">Send Approved Mail</button>
           </div>
@@ -611,49 +776,38 @@
         <div class="grid-2">
           <div class="card">
             <div class="card-header">
-              <h2 class="card-title">Compose Plain-Text Outreach + MX Check</h2>
-              <span class="tag tag-yellow">0 ATTACHMENTS ON TOUCH #1</span>
+              <h2 class="card-title">Draft Contextual Outreach (Plain Text)</h2>
+              <span class="tag tag-yellow">REQUIRES EXPLICIT APPROVAL</span>
             </div>
             <div class="form-grid">
-              <div>
-                <label class="field-label">Recipient Email</label>
-                <input type="email" id="mail-to" placeholder="alex@company.com" />
-              </div>
-              <div>
-                <label class="field-label">Recipient Name</label>
-                <input type="text" id="mail-name" placeholder="Alex Rivera" />
-              </div>
-              <div>
-                <label class="field-label">Subject (3–6 words, lowercase)</label>
-                <input type="text" id="mail-subject" placeholder="scaling k8s pipelines at stripe" />
-              </div>
+              <div><label class="field-label">Recipient Email</label><input type="email" id="mail-to" placeholder="recruiting@company.com" /></div>
+              <div><label class="field-label">Recipient Name</label><input type="text" id="mail-name" placeholder="Hiring Team" /></div>
+              <div><label class="field-label">Subject</label><input type="text" id="mail-subject" placeholder="application for senior designer" /></div>
               <div>
                 <label class="field-label">Linked Job (Optional)</label>
-                <select id="mail-job-id">
-                  <option value="">— No linked job —</option>
-                </select>
+                <select id="mail-job-id"><option value="">— No linked job —</option></select>
               </div>
             </div>
             <div style="margin-bottom:12px;">
-              <label class="field-label">Plain-Text Body (45–95 words, 1 XYZ metric, interest question CTA)</label>
-              <textarea id="mail-body" placeholder="Hi Alex,&#10;&#10;Saw your team is scaling..."></textarea>
+              <label class="field-label">Plain-Text Body</label>
+              <textarea id="mail-body" placeholder="Write a truthful, respectful message grounded in your approved facts..."></textarea>
             </div>
-            <button class="btn btn-lime" onclick="queueEmail()">Score, MX-Check &amp; Queue for Approval</button>
+            <button class="btn btn-lime" onclick="queueEmail()">Validate MX &amp; Queue Draft for Approval</button>
             <details class="brutal-details" style="margin-top:12px;">
-              <summary>Find Hiring Manager Email + Live DNS MX Check</summary>
+              <summary>Check Corporate MX Gateway &amp; Unverified Address Hypotheses</summary>
               <div class="form-grid" style="margin-top:8px;">
-                <div><label class="field-label">First Name</label><input type="text" id="ef-first" placeholder="Priya" /></div>
-                <div><label class="field-label">Last Name</label><input type="text" id="ef-last" placeholder="Nair" /></div>
-                <div><label class="field-label">Company Domain</label><input type="text" id="ef-domain" placeholder="stripe.com" /></div>
+                <div><label class="field-label">First Name</label><input type="text" id="ef-first" placeholder="Alex" /></div>
+                <div><label class="field-label">Last Name</label><input type="text" id="ef-last" placeholder="Rivera" /></div>
+                <div><label class="field-label">Company Domain</label><input type="text" id="ef-domain" placeholder="example.com" /></div>
               </div>
-              <button type="button" class="btn btn-sm btn-black" onclick="findHiringManagerEmail()">Find Email &amp; Verify MX</button>
+              <button type="button" class="btn btn-sm btn-black" onclick="findHiringManagerEmail()">Check MX &amp; Patterns</button>
               <div id="ef-output" style="margin-top:8px;"></div>
             </details>
           </div>
 
           <div class="card">
             <div class="card-header">
-              <h2 class="card-title">Active Mail Provider (One Provider Only)</h2>
+              <h2 class="card-title">Active Mail Provider (1 Provider Only)</h2>
               <span class="tag" id="mail-cfg-status">NOT CONNECTED</span>
             </div>
             <div id="mailbox-provider-mount"></div>
@@ -666,7 +820,7 @@
             <div class="subtabs" id="email-filter-tabs" style="margin-bottom:0;">
               <button class="subtab active" data-efilter="all" onclick="filterEmails('all', this)">All Mail</button>
               <button class="subtab" data-efilter="inbound_reply" onclick="filterEmails('inbound_reply', this)">Inbox Replies</button>
-              <button class="subtab" data-efilter="pending_approval" onclick="filterEmails('pending_approval', this)">Outbox Pending</button>
+              <button class="subtab" data-efilter="pending_approval" onclick="filterEmails('pending_approval', this)">Drafts Pending Approval</button>
               <button class="subtab" data-efilter="outbound_sent" onclick="filterEmails('outbound_sent', this)">Sent Mail</button>
             </div>
           </div>
@@ -676,8 +830,8 @@
                 <tr>
                   <th>ID / Type</th>
                   <th>Contact &amp; Subject</th>
-                  <th>Classification / Score / MX</th>
-                  <th>Body Preview &amp; Facts Used</th>
+                  <th>Classification &amp; Confidence</th>
+                  <th>Preview &amp; Facts Used</th>
                   <th>Status / Action</th>
                 </tr>
               </thead>
@@ -687,15 +841,15 @@
         </div>
       </section>
 
-      <!-- 06 // COMPLEX FORM FILLS -->
+      <!-- 07 // VERIFIED ATS FORM PREPARATION -->
       <section id="view-forms" class="view-section">
         <div class="top-bar">
           <div>
-            <h1 class="page-title">Autofill Application Forms</h1>
-            <p class="page-sub">Works in ANY browser (Firefox, Chrome, Edge, Safari) via 1-Click Universal Bookmarklet — plus optional Chrome CDP automation.</p>
+            <h1 class="page-title">Verified ATS Form Preparation</h1>
+            <p class="page-sub">Confidence-scored field matching, ambiguity protection, label-mapped file uploads, read-back verification, and manual final submission.</p>
           </div>
           <div class="btn-row">
-            <button class="btn btn-lime" id="btn-launch-cdp" onclick="launchCDPBrowser()">Launch Chrome CDP Window</button>
+            <button class="btn btn-lime" id="btn-launch-cdp" onclick="launchCDPBrowser()">Launch Isolated Chrome CDP</button>
           </div>
         </div>
 
@@ -704,24 +858,21 @@
 
         <div class="card">
           <div class="card-header">
-            <h2 class="card-title">Build Autofill Plan for a Tracked Job</h2>
-            <span class="tag tag-lime">APPROVED FACTS ONLY</span>
+            <h2 class="card-title">Build Verified Form Plan (`form_fill` Approved Facts Only)</h2>
+            <span class="tag tag-lime">MANUAL FINAL SUBMIT</span>
           </div>
           <div class="form-grid">
             <div>
               <label class="field-label">Pick a Tracked Job</label>
-              <select id="form-job-id">
-                <option value="">— Select a tracked job —</option>
-              </select>
+              <select id="form-job-id"><option value="">— Select a tracked job —</option></select>
             </div>
             <div>
-              <label class="field-label">Application Form URL (Optional Override)</label>
-              <input type="url" id="form-url" placeholder="Leave blank to use the job's saved URL" />
+              <label class="field-label">Application URL Override (Optional)</label>
+              <input type="url" id="form-url" placeholder="Leave blank to use job's apply_url" />
             </div>
           </div>
           <div class="btn-row">
-            <button class="btn btn-blue" onclick="createFormPlan()">Build Autofill Plan &rarr;</button>
-            <button class="btn" onclick="switchView('jobs')">Need to Add a Job First?</button>
+            <button class="btn btn-blue" onclick="createFormPlan()">Build Verified Form Plan &rarr;</button>
           </div>
         </div>
 

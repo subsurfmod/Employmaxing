@@ -1,0 +1,25 @@
+[
+  {
+    "id": "lev-eu-001",
+    "text": "Motion Graphics Lead",
+    "createdAt": 1764316800000,
+    "workplaceType": "remote",
+    "categories": {
+      "department": "Creative",
+      "team": "Brand Studio",
+      "location": "Remote - Worldwide",
+      "commitment": "Full-time",
+      "allLocations": ["Remote - Worldwide", "Berlin"]
+    },
+    "hostedUrl": "https://jobs.eu.lever.co/studioworks/lev-eu-001",
+    "applyUrl": "https://jobs.eu.lever.co/studioworks/lev-eu-001/apply",
+    "description": "<p>Lead motion graphics and storyboarding across campaigns.</p>",
+    "descriptionPlain": "Lead motion graphics and storyboarding across campaigns.",
+    "lists": [
+      {
+        "text": "Requirements",
+        "content": "<li>Experience with After Effects, Blender, and Figma</li>"
+      }
+    ]
+  }
+]

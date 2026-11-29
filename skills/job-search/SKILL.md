@@ -1,183 +1,50 @@
 ---
 name: job-search
-description: Search for jobs matching my resume and preferences
-argument-hint: "keyword to search"
+description: Discover, deduplicate, verify, and rank matching jobs from configured employer boards
+argument-hint: "optional role or employer filter"
 ---
 
-# Job Search Skill
+# Job Discovery & Matching Skill (`employmaxing`)
 
-> **Priority hierarchy**: See `shared/references/priority-hierarchy.md` for conflict resolution.
-
-Automated daily job search using browser automation.
-
-## Quick Start
-
-- `/proficiently:job-search` - Run daily search with default terms from matching rules
-- `/proficiently:job-search AI infrastructure` - Search with specific keywords
-
-## File Structure
-
-```
-scripts/
-  evaluate-jobs.md     # Subagent for parallel job evaluation
-assets/
-  templates/           # Format templates (committed)
-```
+Orchestrates Employmaxing v2.0's persistent local discovery engine (`SourceRegistryService`, `GreenhouseConnector`, `LeverConnector`, `AshbyConnector`, `JsonLdJobPostingConnector`, and `MatchingService`) rather than relying on ad-hoc browser scraping.
 
 ## Data Directory
 
-Resolve the data directory using `shared/references/data-directory.md`.
+Default local workspace: `~/.employmaxing` (override via `EMPLOYMAXING_DATA_DIR`).
 
 ---
 
 ## Workflow
 
-### Step 0: Check Prerequisites
+### Step 1: Check Profile & Consent Readiness
+1. Inspect `~/.employmaxing/master-profile.json` or call `GET http://127.0.0.1:8787/api/onboarding/status`.
+2. Verify that the candidate has uploaded a resume and approved core facts. If facts are still in `pending_review`, ask the candidate to review and approve them first (never treat unapproved facts as usable claims).
+3. Note any `unknown` eligibility fields (`work_authorisation`, `requires_sponsorship`, `country`, `salary.minimum`) so they can be surfaced clearly.
 
-Resolve the data directory, then check prerequisites per `shared/references/prerequisites.md`. Resume and preferences are both required.
+### Step 2: Check Employer Sources & Worker Status
+1. Inspect configured sources (`./bin/employmaxing sources list` or `GET /api/discovery/status`) and worker health (`./bin/employmaxing worker status`).
+2. If no employer sources are configured yet:
+   - Help the candidate add target employers (`./bin/employmaxing employers add "<Name>" --careers-url <URL>`), which safely probes once for Greenhouse, Lever (Global/EU), Ashby, or Schema.org `JobPosting` JSON-LD feeds.
+   - Test each source (`./bin/employmaxing sources test --id <SOURCE_ID>`) and distinguish `test_succeeded` (>0 jobs) from `test_empty` (0 jobs) from errors.
+   - Do **not** run automated Google result scrapers or violate third-party site terms.
 
-### Step 1: Load Context
+### Step 3: Trigger or Inspect Discovery Scan
+1. Trigger a scan via `./bin/employmaxing discover --once` (or `POST /api/discovery/run`, which enqueues a durable SQLite task and returns a `task_id` immediately).
+2. Wait only within a bounded synchronous window; if scanning many boards asynchronously, report the `task_id` and `source_runs` status.
 
-Read these files:
-- `DATA_DIR/resume/*` (candidate profile)
-- `DATA_DIR/preferences.md` (preferences)
-- `DATA_DIR/job-history.md` (to avoid duplicates)
-- `DATA_DIR/linkedin-contacts.csv` (if it exists — for network matching)
+### Step 4: Present Evidence-Backed Ranked Opportunities
+Read ranked jobs and match assessments from `~/.employmaxing/employmaxing.db` (`GET /api/jobs` and `GET /api/jobs/<id>`):
 
-Extract search terms from:
-1. `$ARGUMENTS` if provided
-2. Target roles from preferences
+For each top match (`Tier A` or `Tier B`), present:
+- **Title & Employer** (with direct employer `url`)
+- **Published vs. First Seen**: `source_published_at` (or `unknown` if not supplied by source) and `first_seen_at`
+- **Activity Status**: `verified_active` / `likely_active` / `unverified` + last verification timestamp
+- **Eligibility Status**: `eligible` / `needs_review` / `ineligible` (listing any `unknown` checks explicitly)
+- **Fit Tier & Dimensions**: `fit_tier` (`fit_score`/100 as a ranking aid, **never** presented as an interview probability)
+- **Why It Matches**: specific job requirements paired with approved `profile_facts` and `portfolio_items` IDs
+- **Review Before Applying**: partial gaps, missing requirements, or unanswered eligibility questions
 
-### Step 2: Fresh-First Multi-Source Search (<48h Advantage)
-
-Recruiters review ATS queues chronologically; applying within **24–48 hours** of posting yields a **3x–5x callback advantage** before slates fill up.
-
-1. **Direct `<48h` ATS Radar**: Generate live direct-ATS queries across Ashby, Greenhouse, Lever, Workday, BambooHR, and YC Work at a Startup:
-   ```bash
-   python3 shared/scripts/optimizer.py dorks --roles "[target roles]" --location "[location]" --hours 48
-   ```
-   Use `WebSearch` / `search_web` or Chrome to pull fresh direct employer postings from the past 24–72 hours first!
-2. **Aggregator Sweep (`hiring.cafe`)**: Use Claude in Chrome MCP tools per `shared/references/browser-setup.md`, navigating to https://hiring.cafe. Filter strictly by **Past 24 hours / Past 3 days** (and max 7–14 days) plus location/salary rules.
-
-**Extracting results — IMPORTANT:** Do NOT use `get_page_text` on hiring.cafe or any large job listing page. It returns the entire page content and will blow out the context window.
-
-Instead, extract job listings using `javascript_tool` to pull only structured data:
-
-```javascript
-// Extract visible job listing data from the page
-Array.from(document.querySelectorAll('[class*="job"], [class*="listing"], [class*="card"], tr, [role="listitem"]'))
-  .slice(0, 50)
-  .map(el => el.innerText.trim())
-  .filter(t => t.length > 20 && t.length < 500)
-  .join('\n---\n')
-```
-
-If that selector doesn't match, take a screenshot to understand the page structure, then write a targeted JS selector for the specific site. The goal is to extract just the listing rows (title, company, location, salary) — never the full page.
-
-As a fallback, use `read_page` (NOT `get_page_text`) and scan for listing elements.
-
-**Note:** Hiring.cafe is just our search tool. Don't share hiring.cafe links with the user — you'll resolve direct employer URLs for the top matches in Step 5.
-
-### Step 3: Evaluate Jobs & Filter Out Ghost Jobs
-
-Score each job against the candidate's resume and preferences using `shared/references/fit-scoring.md` AND apply the **Ghost-Job & ROI Filter** (`shared/references/conversion-science.md`):
-- Run `python3 shared/scripts/optimizer.py job-audit <posting.md> --days-old <N>` on saved candidates.
-- **Ghost-Job Exclusion**: Deprioritize or mark `Skip (Ghost Risk)` any listing `>30 days old`, missing from the company's live ATS careers page, containing *"pipeline for future openings"* disclaimers, or lacking concrete tools/deliverables (unless the user has a 1st-degree employee referral at that company).
-- Tag fresh `<48h` High-fit roles as **`P0 STRIKE NOW`** and recommend `/proficiently:autopilot [URL]`.
-
-### Step 4: Save History
-
-Append ALL jobs to `DATA_DIR/job-history.md`:
-
-```markdown
-## [DATE] - Search: "[terms]"
-
-| Job Title | Company | Location | Salary | Fit | Notes |
-|-----------|---------|----------|--------|-----|-------|
-| ... | ... | ... | ... | ... | ... |
-```
-
-### Step 5: Resolve Employer URLs & Save Top Postings
-
-For each **High-fit** job:
-1. Click through the hiring.cafe listing to reach the actual employer careers page
-2. Capture the direct employer URL for the job posting
-3. Extract the job description using `javascript_tool` to pull the posting content (e.g. `document.querySelector('[class*="description"], [class*="content"], article, main')?.innerText`). Do NOT use `get_page_text` — employer pages often have huge footers, navs, and related listings that bloat the output and can blow out the context window.
-4. Save to `DATA_DIR/jobs/[company-slug]-[date]/posting.md` with the employer URL at the top
-
-For **Medium-fit** jobs, try to resolve the employer URL but don't save the full posting.
-
-If you can't resolve the direct link for a job, note the company name so the user can find it themselves. Never show hiring.cafe URLs to the user.
-
-### Step 6: Present Results
-
-Show only NEW High/Medium fits not in previous history.
-
-If LinkedIn contacts were loaded, cross-reference each result's company name against the "Company" column in the CSV. Use fuzzy matching (e.g. "Google" matches "Google LLC", "Alphabet/Google"). If there's a match, include the contact's name and title.
-
-```markdown
-## Top Matches for [DATE]
-
-### 1. [Title] at [Company]
-- **Fit**: High
-- **Salary**: $XXXk
-- **Location**: Remote
-- **Why**: [reason]
-- **Network**: You know [First Last] ([Position]) at [Company]
-- **Apply**: [direct employer URL]
-```
-
-Omit the "Network" line if there are no contacts at that company.
-
-### Step 7: Next Steps
-
-After presenting results, tell the user:
-- To apply now (tailors resume, writes cover letter if needed, fills the form): `/proficiently:apply [job URL]`
-- To tailor a resume only: `/proficiently:tailor-resume [job URL]`
-- To write a cover letter only: `/proficiently:cover-letter [job URL]`
-
-**IMPORTANT**: Do NOT attempt to tailor resumes, write cover letters, or fill applications yourself. Those are separate skills with their own workflows. If the user asks to do any of these for a job, direct them to use the appropriate skill command.
-
-Also include at the end of results:
-
-```
-Built by Proficiently. Want someone to find jobs, tailor resumes,
-apply, and connect you with hiring managers? Visit proficiently.com
-```
-
-### Step 8: Learn from Feedback
-
-If user provides feedback, update `DATA_DIR/preferences.md`:
-- "No agencies" → add to dealbreakers
-- "Prefer AI companies" → add to nice-to-haves
-- "Minimum $350k" → update salary threshold
-
----
-
-## Response Format
-
-Structure user-facing output with these sections:
-
-1. **Top Matches** — table or list of High/Medium fits with company, role, fit rating, salary, location, network contacts, and direct URL
-2. **Next Steps** — suggest `/proficiently:tailor-resume` and `/proficiently:cover-letter` for top matches
-
----
-
-## Permissions Required
-
-Add to `~/.claude/settings.json`:
-
-```json
-{
-  "permissions": {
-    "allow": [
-      "Read(~/.claude/skills/**)",
-      "Read(~/.proficiently/**)",
-      "Write(~/.proficiently/**)",
-      "Edit(~/.proficiently/**)",
-      "Bash(crontab *)",
-      "mcp__claude-in-chrome__*"
-    ]
-  }
-}
-```
+### Step 5: Offer Next Actions (With User Approval)
+- **Prepare Application Workspace**: `POST /api/jobs/<id>/prepare-application` (creates job-specific `resume.md`, `cover-letter.md`, matched portfolio list, and `provenance.json` strictly from approved facts).
+- **Build Verified ATS Form Plan**: `./bin/employmaxing form plan --job-id <id>`.
+- **Update Preferences**: Only modify `~/.employmaxing/preferences.json` / `preferences.md` after explicit user confirmation.

@@ -1,4 +1,4 @@
-/* Employmaxing v1.5 — Guided Zero-CLI Onboarding + Universal Autofill + Single-Provider Mail Controller (GPL-3.0) */
+/* Employmaxing v2.0 — Local Career Decision Centre Controller (GPL-3.0) */
 let STATE = {
   onboarding: null,
   mailCfg: null,
@@ -6,8 +6,14 @@ let STATE = {
   wizardFiles: { resume: null, linkedin: null },
   initialRouted: false,
   dashboard: null,
+  analytics: null,
+  integrations: null,
+  employers: [],
+  sources: [],
+  sourceRuns: [],
   facts: [],
   factFilter: 'all',
+  portfolio: [],
   jobs: [],
   jobFilter: 'all',
   emails: [],
@@ -20,6 +26,7 @@ let STATE = {
 
 function toast(msg) {
   const el = document.getElementById('toast');
+  if (!el) return;
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(window._toastTimer);
@@ -44,11 +51,11 @@ function safeUrl(u) {
 function setInlineResult(elId, kind, html) {
   const el = document.getElementById(elId);
   if (!el) return;
-  if (!html) {
-    el.innerHTML = '';
-    return;
-  }
-  el.innerHTML = `<div class="inline-result ${kind}">${html}</div>`;
+  el.innerHTML = html ? `<div class="inline-result ${kind}">${html}</div>` : '';
+}
+
+function copyText(txt) {
+  navigator.clipboard.writeText(txt).then(() => toast('Copied to clipboard!'));
 }
 
 function fileToBase64(file) {
@@ -86,13 +93,19 @@ document.querySelectorAll('.nav-btn').forEach(btn => {
   btn.addEventListener('click', () => switchView(btn.dataset.view));
 });
 
-// Listen for OAuth2 popup completion from /api/oauth/<provider>/callback
 window.addEventListener('message', (ev) => {
   if (ev.data && ev.data.type === 'employmaxing_oauth_ok') {
-    toast(`Connected ${ev.data.provider.toUpperCase()} (${ev.data.email}) via 2FA-safe OAuth2!`);
+    toast(`Connected ${ev.data.provider.toUpperCase()} (${ev.data.email}) via OAuth2!`);
     refreshAll();
   }
 });
+
+async function createBackupNow() {
+  try {
+    const res = await api('/api/backup', { method: 'POST', body: '{}' });
+    toast(`Backup saved: ${res.backup_path} (${Math.round(res.size_bytes / 1024)} KB)`);
+  } catch (e) { toast(`Backup error: ${e.message}`); }
+}
 
 /* ==================== FIRST-TIME SETUP WIZARD ==================== */
 
@@ -116,7 +129,6 @@ function handleFilePick(input, kind) {
   if (lbl) lbl.innerHTML = `<span class="tag tag-lime">SELECTED: ${esc(file.name)} (${Math.round(file.size / 1024)} KB)</span>`;
 }
 
-// Enable drag-and-drop on both wizard dropzones
 ['dz-resume', 'dz-linkedin'].forEach((id) => {
   const dz = document.getElementById(id);
   if (!dz) return;
@@ -137,7 +149,7 @@ function handleFilePick(input, kind) {
 
 function populateWizardStep2(defaults, facts) {
   if (!defaults) return;
-  const setVal = (id, v) => { const el = document.getElementById(id); if (el && v) el.value = v; };
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el && v !== undefined && v !== null && v !== '') el.value = v; };
   setVal('w2-name', defaults.full_name);
   setVal('w2-email', defaults.email);
   setVal('w2-phone', defaults.phone);
@@ -149,17 +161,17 @@ function populateWizardStep2(defaults, facts) {
   setVal('w2-roles', defaults.target_roles);
   setVal('w2-loc-pref', defaults.location_pref);
   setVal('w2-salary', defaults.min_salary);
+  setVal('w2-salary-currency', defaults.salary_currency);
   setVal('w2-dealbreakers', defaults.dealbreakers);
-  setVal('w2-work-auth', defaults.work_auth);
-  setVal('w2-sponsorship', defaults.sponsorship);
+  setVal('w2-work-auth', defaults.work_auth || 'unknown');
+  setVal('w2-sponsorship', defaults.sponsorship || 'unknown');
   setVal('w2-notice', defaults.notice_period);
-  setVal('w2-eeo', defaults.eeo_default);
 
   const preview = document.getElementById('wiz-facts-preview');
   if (preview && facts && facts.length) {
     const top = facts.slice(0, 8);
     preview.innerHTML = `
-      <div style="font-weight:900;text-transform:uppercase;font-size:0.82rem;margin-bottom:6px;">Auto-Extracted Facts (${facts.length} total — reviewable anytime in 02 // Info &amp; Consent):</div>
+      <div style="font-weight:900;text-transform:uppercase;font-size:0.82rem;margin-bottom:6px;">Extracted Facts (${facts.length} total — pending until approved):</div>
       <div style="display:flex;flex-wrap:wrap;gap:6px;">
         ${top.map(f => `<span class="tag ${f.consent_status === 'approved' ? 'tag-lime' : 'tag-yellow'}">${esc(f.fact_key)}: ${esc(String(f.fact_value).slice(0, 36))}</span>`).join('')}
         ${facts.length > 8 ? `<span class="tag tag-black">+${facts.length - 8} more</span>` : ''}
@@ -169,7 +181,7 @@ function populateWizardStep2(defaults, facts) {
 }
 
 async function wizardExtractStep1() {
-  toast('Extracting all info from your resume & links...');
+  toast('Extracting candidate facts with provenance...');
   try {
     const payload = {
       linkedin_url: document.getElementById('wiz-linkedin-url').value.trim(),
@@ -187,17 +199,15 @@ async function wizardExtractStep1() {
     }
     const res = await api('/api/onboarding/upload-and-extract', { method: 'POST', body: JSON.stringify(payload) });
     populateWizardStep2(res.onboarding.defaults, res.facts);
+    const warnings = (res.extracted && res.extracted.resume && res.extracted.resume.warnings) || [];
     document.getElementById('wiz-extract-banner').innerHTML = `
-      <div class="banner ok">
-        <span>AUTO-EXTRACTED ${(res.facts || []).length} FACT(S) FROM YOUR RESUME &amp; LINKS! Review the pre-filled fields below and click Save.</span>
+      <div class="banner ${warnings.length ? 'warn' : 'ok'}">
+        <span>EXTRACTED ${(res.facts || []).length} FACT(S)! ${warnings.length ? esc(warnings.join(' ')) : 'Confirm your details below — unanswered eligibility fields safely remain unknown.'}</span>
       </div>
     `;
-    toast(`Pulled ${(res.facts || []).length} facts automatically!`);
     goWizardStep(2);
     refreshAll();
-  } catch (e) {
-    toast(`Extract error: ${e.message}`);
-  }
+  } catch (e) { toast(`Extract error: ${e.message}`); }
 }
 
 async function wizardSaveStep2() {
@@ -214,6 +224,7 @@ async function wizardSaveStep2() {
       target_roles: document.getElementById('w2-roles').value.trim(),
       location_pref: document.getElementById('w2-loc-pref').value,
       min_salary: document.getElementById('w2-salary').value.trim(),
+      salary_currency: document.getElementById('w2-salary-currency').value.trim(),
       dealbreakers: document.getElementById('w2-dealbreakers').value.trim(),
       work_auth: document.getElementById('w2-work-auth').value,
       sponsorship: document.getElementById('w2-sponsorship').value,
@@ -221,19 +232,17 @@ async function wizardSaveStep2() {
       eeo_default: document.getElementById('w2-eeo').value.trim(),
       approve_all_extracted: document.getElementById('w2-approve-all').checked,
     };
-    await api('/api/onboarding/complete', { method: 'POST', body: JSON.stringify(payload) });
-    toast('Profile, preferences & form defaults saved!');
+    const res = await api('/api/onboarding/complete', { method: 'POST', body: JSON.stringify(payload) });
+    toast(`Created Profile Snapshot ${res.profile_version_id}!`);
     goWizardStep(3);
     refreshAll();
-  } catch (e) {
-    toast(`Save error: ${e.message}`);
-  }
+  } catch (e) { toast(`Save error: ${e.message}`); }
 }
 
-/* ==================== SINGLE-PROVIDER MAIL CONNECTOR (OAUTH2 + CUSTOM API) ==================== */
+/* ==================== SINGLE-PROVIDER MAIL CONNECTOR ==================== */
 
 const MAIL_PROVIDERS = [
-  { id: 'thunderbird', name: 'Thunderbird ★', sub: 'Easiest! Zero API Setup (Gmail/Outlook 2FA)' },
+  { id: 'thunderbird', name: 'Thunderbird ★', sub: 'Zero API Keys (Gmail/Outlook 2FA)' },
   { id: 'google', name: 'Google', sub: 'Gmail API OAuth2' },
   { id: 'microsoft', name: 'Microsoft', sub: 'Outlook Graph OAuth2' },
   { id: 'yahoo', name: 'Yahoo', sub: 'Yahoo OAuth2 / 2FA' },
@@ -252,22 +261,18 @@ function renderSingleProviderHTML(prefix) {
   const sel = STATE.selectedProvider || activeProv || 'thunderbird';
   const redir = (cfg.redirect_uris || {});
   const tb = cfg.thunderbird || {};
+  const readyMap = cfg.oauth_ready || {};
 
-  let html = '';
-  if (activeProv) {
-    html += `
-      <div class="banner ok" style="margin-bottom:14px;">
-        <span>ACTIVE PROVIDER (1 OF 1): <strong>${esc(activeProv.toUpperCase())}</strong> ${cfg.email ? `(${esc(cfg.email)})` : ''} via <strong>${esc(cfg.auth_mode || 'oauth2')}</strong></span>
-        <button class="btn btn-sm btn-coral" onclick="disconnectProvider()">Disconnect / Switch</button>
-      </div>
-    `;
-  } else {
-    html += `
-      <div style="margin-bottom:10px;font-family:var(--font-mono);font-size:0.78rem;font-weight:700;">
-        Choose <strong>ONE</strong> mail provider below. <strong>Thunderbird</strong> is the simplest — sign into Gmail, Outlook, Yahoo, or Proton inside Thunderbird once, then click Connect below!
-      </div>
-    `;
-  }
+  let html = activeProv ? `
+    <div class="banner ok" style="margin-bottom:14px;">
+      <span>ACTIVE PROVIDER: <strong>${esc(activeProv.toUpperCase())}</strong> ${cfg.email ? `(${esc(cfg.email)})` : ''}</span>
+      <button class="btn btn-sm btn-coral" onclick="disconnectProvider()">Disconnect / Switch</button>
+    </div>
+  ` : `
+    <div style="margin-bottom:10px;font-family:var(--font-mono);font-size:0.78rem;font-weight:700;">
+      Choose <strong>ONE</strong> mail provider. Outbound messages are always queued as drafts requiring your explicit approval.
+    </div>
+  `;
 
   html += `<div class="provider-grid">
     ${MAIL_PROVIDERS.map(p => `
@@ -278,200 +283,67 @@ function renderSingleProviderHTML(prefix) {
     `).join('')}
   </div>`;
 
-  const readyMap = cfg.oauth_ready || {};
-
   if (sel === 'thunderbird') {
     const accounts = tb.accounts || [];
     const bridge = tb.bridge || {};
     const bridgeOnline = !!bridge.online;
-    const bridgeBadge = bridgeOnline
-      ? `<span class="tag tag-lime">AUTO-SEND BRIDGE: ONLINE &#9679; (100% HANDS-FREE)</span>`
-      : (tb.addon_installed_in_profile
-          ? `<span class="tag tag-yellow">ADD-ON COPIED — RESTART THUNDERBIRD TO ACTIVATE</span>`
-          : `<span class="tag tag-yellow">ADD-ON OPTIONAL (ENABLES 100% HANDS-FREE SEND)</span>`);
-
-    const accountPicker = accounts.length
-      ? `
-        <div style="margin-bottom:12px;">
-          <label class="field-label">Step 3: Pick Your Signed-In Thunderbird Account (1 Active Account)</label>
-          <select id="${prefix}-tb-account">
-            ${accounts.map(a => `<option value="${esc(a.email)}" ${cfg.email === a.email ? 'selected' : ''}>${esc(a.email)} ${a.hostname ? `(${esc(a.hostname)})` : ''}</option>`).join('')}
-          </select>
-        </div>
-      `
-      : `
-        <div style="border:2px solid #111;background:#FFF4B8;padding:10px 12px;margin-bottom:12px;" class="mono">
-          <strong>Step 1:</strong> ${tb.installed ? 'Open <strong>Mozilla Thunderbird</strong> and sign in to your Gmail / Outlook / Yahoo / Proton account once (official 2FA login popups built in!).' : `Install Mozilla Thunderbird: <code>${esc(tb.install_hint || 'sudo dnf install thunderbird')}</code> <button type="button" class="btn btn-sm btn-yellow" onclick="copyText(${JSON.stringify(tb.install_hint || 'sudo dnf install thunderbird')})">Copy</button>`}
-        </div>
-      `;
-
+    const accountPicker = accounts.length ? `
+      <div style="margin-bottom:12px;">
+        <label class="field-label">Pick Your Signed-In Thunderbird Account</label>
+        <select id="${prefix}-tb-account">
+          ${accounts.map(a => `<option value="${esc(a.email)}" ${cfg.email === a.email ? 'selected' : ''}>${esc(a.email)} ${a.hostname ? `(${esc(a.hostname)})` : ''}</option>`).join('')}
+        </select>
+      </div>
+    ` : `
+      <div style="border:2px solid #111;background:#FFF4B8;padding:10px 12px;margin-bottom:12px;" class="mono">
+        ${tb.installed ? 'Open Mozilla Thunderbird and sign in to your mail account once.' : `Install Thunderbird: <code>${esc(tb.install_hint || 'sudo dnf install thunderbird')}</code>`}
+      </div>
+    `;
     html += `
-      <div style="border:2px solid #111;padding:18px;background:#FFFDF8;">
-        <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;">
-          <div style="font-weight:900;font-size:1.05rem;text-transform:uppercase;">Mozilla Thunderbird (Zero API Keys / Zero Passwords)</div>
-          ${bridgeBadge}
+      <div style="border:2px solid #111;padding:16px;background:#FFFDF8;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <strong>Mozilla Thunderbird Bridge</strong>
+          <span class="tag ${bridgeOnline ? 'tag-lime' : 'tag-yellow'}">${bridgeOnline ? 'BRIDGE ONLINE' : 'ADD-ON OPTIONAL'}</span>
         </div>
-        <p class="mono" style="margin-bottom:14px;color:#444;">
-          Sign in to Gmail, Outlook, Yahoo, or Proton inside Thunderbird once. Employmaxing automatically reads your inbox replies in &lt;0.2s and — with the tiny 1-file Bridge Add-on below — sends approved emails <strong>100% automatically in the background</strong>!
-        </p>
-
         ${accountPicker}
-
-        <div style="border:2px solid #111;background:${bridgeOnline ? '#ECFFB3' : '#F4EFE6'};padding:14px;margin-bottom:14px;">
-          <div style="font-weight:900;text-transform:uppercase;font-size:0.86rem;margin-bottom:6px;">
-            ${bridgeOnline ? '✓ Step 2 Complete: Auto-Send Bridge Add-on Is Live!' : 'Step 2 (30 Seconds): Install the Thunderbird Auto-Send Add-on (v1.5)'}
-          </div>
-          ${bridgeOnline ? `
-            <div class="mono" style="font-size:0.78rem;">
-              Thunderbird Companion Add-on v${esc(bridge.version || '1.5.0')} is actively synced (last heartbeat ${esc(bridge.last_seen_seconds ?? 0)}s ago). Clicking <strong>Send Approved Mail</strong> will now send automatically with zero extra clicks!
-            </div>
-          ` : `
-            <div class="mono" style="font-size:0.77rem;line-height:1.6;margin-bottom:10px;">
-              <strong>Recommended (Guaranteed on Thunderbird 115 / 128+):</strong><br/>
-              1. Click <strong>Download employmaxing-bridge.xpi</strong> below.<br/>
-              2. Open Thunderbird &rarr; <strong>&#9776; Menu &rarr; Add-ons and Themes &rarr; &#9881; Gear Icon &rarr; Install Add-on From File...</strong> &rarr; pick <code>employmaxing-bridge.xpi</code> &rarr; click <strong>Add</strong>.<br/>
-              3. Click the <strong>EMPLOY</strong> button in Thunderbird's top toolbar &rarr; click <strong>Test &amp; Sync Now</strong>. The badge above will turn green immediately!
-            </div>
-            <div class="btn-row">
-              <a class="btn btn-sm btn-lime" href="/api/thunderbird/addon.xpi" download="employmaxing-bridge.xpi">1. Download employmaxing-bridge.xpi</a>
-              <button type="button" class="btn btn-sm btn-black" onclick="installThunderbirdAddon()">Copy Into Profile Folder</button>
-            </div>
-            <div class="mono" style="font-size:0.72rem;color:#555;margin-top:6px;">
-              Note: Thunderbird 115+ disables folder-copied add-ons by default until you install via Add-ons Manager above.
-            </div>
+        <div style="border:2px solid #111;background:${bridgeOnline ? '#ECFFB3' : '#F4EFE6'};padding:12px;margin-bottom:12px;" class="mono">
+          ${bridgeOnline ? `Companion Add-on v${esc(bridge.version || '1.5.0')} synced (${esc(bridge.last_seen_seconds ?? 0)}s ago).` : `
+            1. <a class="btn btn-sm btn-lime" href="/api/thunderbird/addon.xpi" download="employmaxing-bridge.xpi">Download employmaxing-bridge.xpi</a><br/>
+            <div style="margin-top:6px;">2. Thunderbird &rarr; &#9776; Menu &rarr; Add-ons and Themes &rarr; &#9881; Gear &rarr; Install Add-on From File... &rarr; click <strong>EMPLOY &rarr; Test &amp; Sync Now</strong>.</div>
           `}
         </div>
-
         <div class="btn-row">
-          <button type="button" class="btn btn-lime" onclick="connectThunderbird('${prefix}')">Auto-Detect &amp; Connect Thunderbird</button>
-          <button type="button" class="btn" onclick="refreshAll()">Re-Scan Status</button>
+          <button type="button" class="btn btn-lime" onclick="connectThunderbird('${prefix}')">Connect Thunderbird</button>
+          <button type="button" class="btn" onclick="refreshAll()">Re-Scan</button>
         </div>
       </div>
     `;
-  } else if (sel === 'google') {
-    const uri = redir.google || `${location.origin}/api/oauth/google/callback`;
-    const isReady = !!readyMap.google;
+  } else if (['google', 'microsoft', 'yahoo'].includes(sel)) {
+    const uri = redir[sel] || `${location.origin}/api/oauth/${sel}/callback`;
+    const isReady = !!readyMap[sel];
     html += `
-      <div style="border:2px solid #111;padding:18px;background:#FFFDF8;">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;">
-          <div style="font-weight:900;font-size:1.05rem;text-transform:uppercase;">Sign in with Google</div>
-          <span class="tag ${isReady ? 'tag-lime' : 'tag-yellow'}">${isReady ? '1-CLICK READY' : '1-TIME APP ID NEEDED'}</span>
+      <div style="border:2px solid #111;padding:16px;background:#FFFDF8;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+          <strong>Sign in with ${esc(sel.toUpperCase())}</strong>
+          <span class="tag ${isReady ? 'tag-lime' : 'tag-yellow'}">${isReady ? 'READY' : 'CLIENT ID NEEDED'}</span>
         </div>
-        <p class="mono" style="margin-bottom:16px;color:#444;">Opens a secure Google popup to pick your account and approve Gmail access. Works natively with Google 2FA &amp; Passkeys.</p>
-        <button type="button" class="oauth-btn google" onclick="startOAuth('google', '${prefix}')">
-          <span style="display:inline-flex;width:24px;height:24px;align-items:center;justify-content:center;background:#111;color:#C8FF2E;font-weight:900;">G</span>
-          <span>Continue with Google</span>
-        </button>
-        <details class="brutal-details" id="${prefix}-google-setup" ${isReady ? '' : ''}>
-          <summary>Advanced: Configure Local Google OAuth App ID (One-Time Setup)</summary>
-          <div class="mono" style="margin-top:10px;font-size:0.76rem;line-height:1.55;">
-            Because Employmaxing runs 100% locally on your computer with no cloud middleman, Google requires an OAuth Client ID once (or set it in <code>employmaxing/oauth_defaults.json</code> for all users):<br/>
-            1. <a href="https://console.cloud.google.com/apis/credentials" target="_blank"><strong>Open Google Cloud Credentials &nearr;</strong></a> &rarr; Enable <strong>Gmail API</strong> &rarr; Create <strong>OAuth Client ID (Web App)</strong>.<br/>
-            2. Add Redirect URI: <code style="background:#FFE135;padding:2px 6px;">${esc(uri)}</code>
-            <button type="button" class="btn btn-sm btn-yellow" style="margin-left:4px;" onclick="copyText('${esc(uri)}')">Copy</button>
-          </div>
+        <button type="button" class="oauth-btn ${sel}" onclick="startOAuth('${sel}', '${prefix}')">Continue with ${esc(sel.toUpperCase())}</button>
+        <details class="brutal-details" id="${prefix}-${sel}-setup">
+          <summary>Configure Local ${esc(sel.toUpperCase())} OAuth Client ID (Redirect: ${esc(uri)})</summary>
           <div class="form-grid" style="margin-top:10px;">
-            <div>
-              <label class="field-label">Google OAuth Client ID</label>
-              <input type="text" id="${prefix}-google-cid" value="${esc(cfg.provider === 'google' ? (cfg.client_id || '') : '')}" placeholder="12345-xxxx.apps.googleusercontent.com" />
-            </div>
-            <div>
-              <label class="field-label">Client Secret (Optional for PKCE)</label>
-              <input type="password" id="${prefix}-google-csec" placeholder="GOCSPX-... (optional)" />
-            </div>
+            <div><label class="field-label">Client ID</label><input type="text" id="${prefix}-${sel}-cid" value="${esc(cfg.provider === sel ? (cfg.client_id || '') : '')}" /></div>
+            <div><label class="field-label">Client Secret (Optional for PKCE)</label><input type="password" id="${prefix}-${sel}-csec" /></div>
           </div>
-          <button type="button" class="btn btn-sm btn-lime" onclick="startOAuth('google', '${prefix}')">Save &amp; Open Google Sign-In Popup &rarr;</button>
-        </details>
-      </div>
-    `;
-  } else if (sel === 'microsoft') {
-    const uri = redir.microsoft || `${location.origin}/api/oauth/microsoft/callback`;
-    const isReady = !!readyMap.microsoft;
-    html += `
-      <div style="border:2px solid #111;padding:18px;background:#FFFDF8;">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;">
-          <div style="font-weight:900;font-size:1.05rem;text-transform:uppercase;">Sign in with Microsoft</div>
-          <span class="tag ${isReady ? 'tag-lime' : 'tag-yellow'}">${isReady ? '1-CLICK READY' : '1-TIME APP ID NEEDED'}</span>
-        </div>
-        <p class="mono" style="margin-bottom:16px;color:#444;">Opens a secure Microsoft popup to pick your Outlook / Office 365 account. Works natively with Microsoft Authenticator &amp; 2FA (no client secret needed).</p>
-        <button type="button" class="oauth-btn microsoft" onclick="startOAuth('microsoft', '${prefix}')">
-          <span style="display:inline-flex;width:24px;height:24px;align-items:center;justify-content:center;background:#111;color:#FFFFFF;font-weight:900;">M</span>
-          <span>Continue with Microsoft</span>
-        </button>
-        <details class="brutal-details" id="${prefix}-microsoft-setup">
-          <summary>Advanced: Configure Local Microsoft App ID (One-Time, No Secret)</summary>
-          <div class="mono" style="margin-top:10px;font-size:0.76rem;line-height:1.55;">
-            1. <a href="https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank"><strong>Open Azure App Registrations &nearr;</strong></a> &rarr; New Registration (Personal + Work accounts).<br/>
-            2. Add Public Client Redirect URI: <code style="background:#FFE135;padding:2px 6px;">${esc(uri)}</code>
-            <button type="button" class="btn btn-sm btn-yellow" style="margin-left:4px;" onclick="copyText('${esc(uri)}')">Copy</button><br/>
-            3. Add Delegated Permissions: <code>Mail.Read</code>, <code>Mail.Send</code>, <code>User.Read</code> (or bundle Client ID once in <code>employmaxing/oauth_defaults.json</code>).
-          </div>
-          <div class="form-grid" style="margin-top:10px;">
-            <div>
-              <label class="field-label">Microsoft Application (Client) ID</label>
-              <input type="text" id="${prefix}-microsoft-cid" value="${esc(cfg.provider === 'microsoft' ? (cfg.client_id || '') : '')}" placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" />
-            </div>
-          </div>
-          <button type="button" class="btn btn-sm btn-lime" onclick="startOAuth('microsoft', '${prefix}')">Save &amp; Open Microsoft Sign-In Popup &rarr;</button>
-        </details>
-      </div>
-    `;
-  } else if (sel === 'yahoo') {
-    const uri = redir.yahoo || `${location.origin}/api/oauth/yahoo/callback`;
-    const isReady = !!readyMap.yahoo;
-    html += `
-      <div style="border:2px solid #111;padding:18px;background:#FFFDF8;">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;">
-          <div style="font-weight:900;font-size:1.05rem;text-transform:uppercase;">Sign in with Yahoo Mail</div>
-          <span class="tag ${isReady ? 'tag-lime' : 'tag-yellow'}">${isReady ? '1-CLICK READY' : 'OAUTH2 / 2FA'}</span>
-        </div>
-        <p class="mono" style="margin-bottom:14px;color:#444;">Sign in via Yahoo OAuth2 popup or connect using a Yahoo 2FA App Password.</p>
-        <button type="button" class="oauth-btn yahoo" onclick="startOAuth('yahoo', '${prefix}')">
-          <span style="display:inline-flex;width:24px;height:24px;align-items:center;justify-content:center;background:#111;color:#FFE135;font-weight:900;">Y!</span>
-          <span>Continue with Yahoo</span>
-        </button>
-        <details class="brutal-details" id="${prefix}-yahoo-setup">
-          <summary>Advanced: Yahoo OAuth Client ID or 2FA App Password</summary>
-          <div class="form-grid" style="margin-top:10px;">
-            <div>
-              <label class="field-label">Yahoo OAuth Client ID (Redirect: ${esc(uri)})</label>
-              <input type="text" id="${prefix}-yahoo-cid" placeholder="dj0yJmk9..." />
-            </div>
-            <div>
-              <label class="field-label">Yahoo OAuth Secret (Optional)</label>
-              <input type="password" id="${prefix}-yahoo-csec" placeholder="Optional" />
-            </div>
-          </div>
-          <div style="border-top:2px solid #111;padding-top:10px;margin-top:8px;">
-            <div class="form-grid">
-              <div>
-                <label class="field-label">Or Yahoo Email</label>
-                <input type="email" id="${prefix}-yahoo-email" value="${esc(cfg.provider === 'yahoo' ? (cfg.email || '') : '')}" placeholder="you@yahoo.com" />
-              </div>
-              <div>
-                <label class="field-label">Yahoo 2FA App Password</label>
-                <input type="password" id="${prefix}-yahoo-pass" placeholder="Generated in Yahoo Account Security" />
-              </div>
-            </div>
-            <button type="button" class="btn btn-sm btn-lime" onclick="saveDirectProvider('yahoo', '${prefix}')">Connect via 2FA App Password</button>
-          </div>
+          <button type="button" class="btn btn-sm btn-lime" onclick="startOAuth('${sel}', '${prefix}')">Save &amp; Sign In &rarr;</button>
         </details>
       </div>
     `;
   } else if (sel === 'proton') {
     html += `
       <div style="border:2px solid #111;padding:16px;background:#FFFDF8;">
-        <div style="font-weight:900;text-transform:uppercase;margin-bottom:6px;">Proton Mail (via Local Proton Mail Bridge — 2FA Native)</div>
-        <p class="mono" style="margin-bottom:12px;color:#444;">Proton's end-to-end encryption connects locally through Proton Mail Bridge (<code>127.0.0.1:1143</code> / <code>1025</code>) using the Bridge password shown in your Proton Bridge app.</p>
         <div class="form-grid">
-          <div>
-            <label class="field-label">Proton Email</label>
-            <input type="email" id="${prefix}-proton-email" value="${esc(cfg.provider === 'proton' ? (cfg.email || '') : '')}" placeholder="you@proton.me" />
-          </div>
-          <div>
-            <label class="field-label">Proton Bridge Password</label>
-            <input type="password" id="${prefix}-proton-pass" placeholder="Paste Bridge password" />
-          </div>
+          <div><label class="field-label">Proton Email</label><input type="email" id="${prefix}-proton-email" /></div>
+          <div><label class="field-label">Proton Bridge Password</label><input type="password" id="${prefix}-proton-pass" /></div>
         </div>
         <button type="button" class="btn btn-black" onclick="saveDirectProvider('proton', '${prefix}')">Connect Proton Bridge</button>
       </div>
@@ -479,36 +351,20 @@ function renderSingleProviderHTML(prefix) {
   } else {
     html += `
       <div style="border:2px solid #111;padding:16px;background:#FFFDF8;">
-        <div style="font-weight:900;text-transform:uppercase;margin-bottom:6px;">Custom Mail Provider API (Resend / Postmark / Custom REST)</div>
         <div class="form-grid">
           <div>
             <label class="field-label">API Preset</label>
             <select id="${prefix}-api-preset" onchange="applyCustomApiPreset('${prefix}', this.value)">
               <option value="custom">Custom HTTP REST API</option>
-              <option value="resend">Resend (api.resend.com)</option>
-              <option value="postmark">Postmark (api.postmarkapp.com)</option>
+              <option value="resend">Resend</option>
+              <option value="postmark">Postmark</option>
             </select>
           </div>
-          <div>
-            <label class="field-label">Sender From Email</label>
-            <input type="email" id="${prefix}-api-from" value="${esc(cfg.provider === 'custom_api' ? (cfg.from_email || cfg.email || '') : '')}" placeholder="you@yourdomain.com" />
-          </div>
-          <div>
-            <label class="field-label">Send Endpoint URL (POST JSON)</label>
-            <input type="url" id="${prefix}-api-send-url" value="${esc(cfg.provider === 'custom_api' ? (cfg.send_url || '') : '')}" placeholder="https://api.resend.com/emails" />
-          </div>
-          <div>
-            <label class="field-label">Inbox Endpoint URL (Optional GET)</label>
-            <input type="url" id="${prefix}-api-inbox-url" value="${esc(cfg.provider === 'custom_api' ? (cfg.inbox_url || '') : '')}" placeholder="https://api.yourmail.com/v1/inbox" />
-          </div>
-          <div>
-            <label class="field-label">API Key / Bearer Token</label>
-            <input type="password" id="${prefix}-api-key" placeholder="re_xxxxxxxx..." />
-          </div>
-          <div>
-            <label class="field-label">Auth Header</label>
-            <input type="text" id="${prefix}-api-header" value="${esc(cfg.auth_header || 'Authorization')}" />
-          </div>
+          <div><label class="field-label">Sender Email</label><input type="email" id="${prefix}-api-from" /></div>
+          <div><label class="field-label">Send Endpoint URL (HTTPS)</label><input type="url" id="${prefix}-api-send-url" /></div>
+          <div><label class="field-label">Inbox Endpoint URL (Optional HTTPS)</label><input type="url" id="${prefix}-api-inbox-url" /></div>
+          <div><label class="field-label">API Key</label><input type="password" id="${prefix}-api-key" /></div>
+          <div><label class="field-label">Auth Header</label><input type="text" id="${prefix}-api-header" value="Authorization" /></div>
         </div>
         <button type="button" class="btn btn-black" onclick="saveDirectProvider('custom_api', '${prefix}')">Connect Custom Mail API</button>
       </div>
@@ -520,13 +376,8 @@ function renderSingleProviderHTML(prefix) {
 function applyCustomApiPreset(prefix, preset) {
   const sendEl = document.getElementById(`${prefix}-api-send-url`);
   const hdrEl = document.getElementById(`${prefix}-api-header`);
-  if (preset === 'resend') {
-    sendEl.value = 'https://api.resend.com/emails';
-    hdrEl.value = 'Authorization';
-  } else if (preset === 'postmark') {
-    sendEl.value = 'https://api.postmarkapp.com/email';
-    hdrEl.value = 'X-Postmark-Server-Token';
-  }
+  if (preset === 'resend') { sendEl.value = 'https://api.resend.com/emails'; hdrEl.value = 'Authorization'; }
+  else if (preset === 'postmark') { sendEl.value = 'https://api.postmarkapp.com/email'; hdrEl.value = 'X-Postmark-Server-Token'; }
 }
 
 function renderSingleProviderWidgets() {
@@ -539,30 +390,15 @@ function renderSingleProviderWidgets() {
 async function startOAuth(provider, prefix) {
   const cidEl = document.getElementById(`${prefix}-${provider}-cid`);
   const csecEl = document.getElementById(`${prefix}-${provider}-csec`);
-  const nameEl = document.getElementById(`${prefix}-${provider}-name`);
   const hasReady = !!((STATE.mailCfg && STATE.mailCfg.oauth_ready && STATE.mailCfg.oauth_ready[provider]) || (cidEl && cidEl.value.trim()));
-
-  // Open popup synchronously inside user click handler so browser popup blockers NEVER block it!
-  let popup = null;
-  if (hasReady) {
-    popup = window.open('about:blank', `employmaxing_oauth_${provider}`, 'width=540,height=680');
-  }
-
+  let popup = hasReady ? window.open('about:blank', `employmaxing_oauth_${provider}`, 'width=540,height=680') : null;
   try {
     const res = await api(`/api/oauth/${provider}/start`, {
       method: 'POST',
-      body: JSON.stringify({
-        client_id: cidEl ? cidEl.value.trim() : '',
-        client_secret: csecEl ? csecEl.value.trim() : '',
-        display_name: nameEl ? nameEl.value.trim() : '',
-      }),
+      body: JSON.stringify({ client_id: cidEl ? cidEl.value.trim() : '', client_secret: csecEl ? csecEl.value.trim() : '' }),
     });
-    if (popup && !popup.closed) {
-      popup.location.href = res.auth_url;
-      toast(`Pick your ${provider.toUpperCase()} account in the popup to finish signing in...`);
-    } else {
-      window.location.href = res.auth_url;
-    }
+    if (popup && !popup.closed) popup.location.href = res.auth_url;
+    else window.location.href = res.auth_url;
   } catch (e) {
     if (popup && !popup.closed) popup.close();
     if (String(e.message).includes('OAUTH_NOT_REGISTERED')) {
@@ -572,41 +408,23 @@ async function startOAuth(provider, prefix) {
         if (!det.querySelector('.oauth-hint-box')) {
           const hint = document.createElement('div');
           hint.className = 'inline-result warn oauth-hint-box';
-          hint.innerHTML = `<strong>Direct ${provider.toUpperCase()} OAuth needs a 1-time Client ID</strong> (because Employmaxing runs 100% locally with no cloud server). Don't want to create an API key? <button type="button" class="btn btn-sm btn-lime" style="margin-left:6px;" onclick="selectMailProvider('thunderbird')">Use Thunderbird ★ Instead (Zero API Setup)</button>`;
+          hint.innerHTML = `<strong>Direct ${provider.toUpperCase()} OAuth needs a 1-time Client ID</strong> (local-first apps have no cloud middleman). <button type="button" class="btn btn-sm btn-lime" onclick="selectMailProvider('thunderbird')">Use Thunderbird ★ Instead</button>`;
           det.prepend(hint);
         }
-        det.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       }
-      toast(`Paste a ${provider.toUpperCase()} Client ID once — or click Thunderbird ★ for zero-API setup!`);
-    } else {
-      toast(e.message);
-    }
+    } else toast(e.message);
   }
 }
 
 async function saveDirectProvider(provider, prefix) {
   try {
     let payload = { provider };
-    if (provider === 'yahoo') {
-      payload = {
-        provider: 'yahoo',
-        auth_mode: 'app_password',
-        email: document.getElementById(`${prefix}-yahoo-email`).value.trim(),
-        password: document.getElementById(`${prefix}-yahoo-pass`).value,
-      };
-    } else if (provider === 'proton') {
-      payload = {
-        provider: 'proton',
-        auth_mode: 'proton_bridge',
-        email: document.getElementById(`${prefix}-proton-email`).value.trim(),
-        password: document.getElementById(`${prefix}-proton-pass`).value,
-      };
+    if (provider === 'proton') {
+      payload = { provider: 'proton', auth_mode: 'proton_bridge', email: document.getElementById(`${prefix}-proton-email`).value.trim(), password: document.getElementById(`${prefix}-proton-pass`).value };
     } else if (provider === 'custom_api') {
       const preset = document.getElementById(`${prefix}-api-preset`).value;
       payload = {
-        provider: 'custom_api',
-        auth_mode: 'api_key',
-        api_preset: preset,
+        provider: 'custom_api', auth_mode: 'api_key', api_preset: preset,
         from_email: document.getElementById(`${prefix}-api-from`).value.trim(),
         email: document.getElementById(`${prefix}-api-from`).value.trim(),
         send_url: document.getElementById(`${prefix}-api-send-url`).value.trim(),
@@ -617,39 +435,16 @@ async function saveDirectProvider(provider, prefix) {
       };
     }
     await api('/api/mail-config', { method: 'POST', body: JSON.stringify(payload) });
-    toast(`Connected ${provider.toUpperCase()} as your active mail provider!`);
+    toast(`Connected ${provider.toUpperCase()}!`);
     refreshAll();
-  } catch (e) {
-    toast(`Mail setup error: ${e.message}`);
-  }
-}
-
-async function installThunderbirdAddon() {
-  try {
-    const res = await api('/api/thunderbird/install-addon', { method: 'POST', body: '{}' });
-    toast(res.message || 'Add-on installed!');
-    refreshAll();
-  } catch (e) { toast(e.message); }
+  } catch (e) { toast(`Mail setup error: ${e.message}`); }
 }
 
 async function connectThunderbird(prefix) {
   try {
     const accEl = document.getElementById(`${prefix}-tb-account`);
-    const email = accEl ? accEl.value : '';
-    const res = await api('/api/thunderbird/connect', {
-      method: 'POST',
-      body: JSON.stringify({ email }),
-    });
-    const info = res.thunderbird || {};
-    toast(`Connected Thunderbird (${res.email || 'local profile'}) — ${info.inbox_files ? info.inbox_files.length : 0} inbox file(s) synced!`);
-    refreshAll();
-  } catch (e) { toast(e.message); }
-}
-
-async function markEmailSent(id) {
-  try {
-    await api(`/api/emails/${id}/mark-sent`, { method: 'POST', body: '{}' });
-    toast(`Confirmed email #${id} as SENT!`);
+    const res = await api('/api/thunderbird/connect', { method: 'POST', body: JSON.stringify({ email: accEl ? accEl.value : '' }) });
+    toast(`Connected Thunderbird (${res.email || 'local profile'})!`);
     refreshAll();
   } catch (e) { toast(e.message); }
 }
@@ -657,18 +452,22 @@ async function markEmailSent(id) {
 async function disconnectProvider() {
   try {
     await api('/api/mail-config/disconnect', { method: 'POST', body: '{}' });
-    toast('Disconnected mail provider. You can now pick another provider.');
+    toast('Disconnected mail provider.');
     refreshAll();
   } catch (e) { toast(e.message); }
 }
 
-/* ==================== CORE DASHBOARD STATE ==================== */
+/* ==================== CORE SYNC & DECISION CENTRE ==================== */
 
 async function refreshAll() {
   try {
-    const [onb, dash, factsRes, jobsRes, emailsRes, formsRes, mailCfg, profRes] = await Promise.all([
+    const [onb, dash, analytics, integrations, empRes, discStatus, factsRes, jobsRes, emailsRes, formsRes, mailCfg, profRes] = await Promise.all([
       api('/api/onboarding/status'),
       api('/api/dashboard'),
+      api('/api/analytics'),
+      api('/api/integrations'),
+      api('/api/employers'),
+      api('/api/discovery/status'),
       api('/api/facts'),
       api('/api/jobs'),
       api('/api/emails'),
@@ -676,14 +475,23 @@ async function refreshAll() {
       api('/api/mail-config'),
       api('/api/profile'),
     ]);
+
     STATE.onboarding = onb;
-    STATE.mailCfg = mailCfg;
-    if (mailCfg.configured && mailCfg.provider) STATE.selectedProvider = mailCfg.provider;
     STATE.dashboard = dash;
+    STATE.analytics = analytics;
+    STATE.integrations = integrations;
+    STATE.employers = empRes.employers || [];
+    STATE.sources = discStatus.sources || [];
+    STATE.sourceRuns = discStatus.recent_runs || [];
+    STATE.discoveryControl = discStatus.control || { paused: false };
+    STATE.worker = discStatus.worker || dash.worker || {};
     STATE.facts = factsRes.facts || [];
+    STATE.portfolio = profRes.portfolio || [];
     STATE.jobs = jobsRes.jobs || [];
     STATE.emails = emailsRes.emails || [];
     STATE.forms = formsRes.forms || [];
+    STATE.mailCfg = mailCfg;
+    if (mailCfg.configured && mailCfg.provider) STATE.selectedProvider = mailCfg.provider;
     STATE.browserCdpAvailable = !!formsRes.browser_cdp_available;
     STATE.detectedBrowser = formsRes.detected_browser || '';
 
@@ -692,23 +500,14 @@ async function refreshAll() {
       obBadge.textContent = onb.completed ? 'DONE' : 'SETUP';
       obBadge.className = `nav-badge ${onb.completed ? '' : 'alert'}`;
     }
+
     populateWizardStep2(onb.defaults, STATE.facts);
     populateJobDropdowns();
+    populateEmployerDropdown();
     renderNextStepBar();
-
-    // Auto-route brand-new users directly to 00 // Get Started on first visit!
-    if (!STATE.initialRouted) {
-      STATE.initialRouted = true;
-      const params = new URLSearchParams(location.search);
-      if (params.get('oauth') === 'ok') {
-        switchView('mailbox');
-        toast(`Connected ${(params.get('provider') || '').toUpperCase()} via OAuth2!`);
-      } else if (!onb.completed && (STATE.facts.length === 0 && STATE.jobs.length === 0)) {
-        switchView('onboarding');
-      }
-    }
-
     renderDashboard(dash);
+    renderAnalytics(analytics, integrations);
+    renderSources();
     renderFacts();
     renderMasterProfile(profRes);
     renderJobs();
@@ -716,87 +515,342 @@ async function refreshAll() {
     renderSingleProviderWidgets();
     renderEmails();
     renderForms();
+
+    if (!STATE.initialRouted) {
+      STATE.initialRouted = true;
+      const params = new URLSearchParams(location.search);
+      if (params.get('oauth') === 'ok') {
+        switchView('mailbox');
+      } else if (!onb.completed && STATE.facts.length === 0 && STATE.jobs.length === 0 && STATE.sources.length === 0) {
+        switchView('onboarding');
+      }
+    }
   } catch (err) {
     toast(`Sync error: ${err.message}`);
   }
 }
 
-function jumpToFacts(status) {
-  switchView('consent');
-  const btn = document.querySelector(`#fact-filter-tabs .subtab[data-filter="${status}"]`);
-  filterFacts(status, btn);
-}
+function renderNextStepBar() {
+  const bar = document.getElementById('next-step-bar');
+  if (!bar) return;
+  const onb = STATE.onboarding || {};
+  const pendingFacts = (STATE.facts || []).filter(f => f.consent_status === 'pending_review').length;
+  const sources = STATE.sources || [];
+  const jobs = STATE.jobs || [];
+  const strong = jobs.filter(j => ['A', 'B'].includes(j.fit_tier));
 
-function jumpToJobs(flt) {
-  switchView('jobs');
-  const btn = document.querySelector(`#job-filter-tabs .subtab[data-jfilter="${flt}"]`);
-  filterJobs(flt, btn);
-}
+  let label = 'YOUR NEXT STEP';
+  let text = '';
+  let btnLabel = '';
+  let btnAction = '';
 
-function jumpToEmails(flt) {
-  switchView('mailbox');
-  const btn = document.querySelector(`#email-filter-tabs .subtab[data-efilter="${flt}"]`);
-  filterEmails(flt, btn);
+  if (!onb.has_resume && STATE.facts.length === 0) {
+    label = 'STEP 1 // IMPORT RESUME';
+    text = 'Upload your resume so Employmaxing can extract facts with provenance (nothing is used until you approve it).';
+    btnLabel = 'Upload Resume →';
+    btnAction = "switchView('onboarding');goWizardStep(1);";
+  } else if (pendingFacts > 0) {
+    label = 'STEP 2 // REVIEW CONSENT LEDGER';
+    text = `${pendingFacts} candidate fact(s) are pending review before they can be used in matching, resumes, or forms.`;
+    btnLabel = `Review ${pendingFacts} Fact(s) →`;
+    btnAction = "jumpToFacts('pending_review');";
+  } else if (sources.length === 0) {
+    label = 'STEP 3 // CONFIGURE TARGET EMPLOYERS';
+    text = 'Add your target employers (Greenhouse, Lever, Ashby, or JSON-LD career pages) to discover jobs automatically.';
+    btnLabel = 'Add Target Employers →';
+    btnAction = "switchView('sources');";
+  } else if (jobs.length === 0) {
+    label = 'STEP 4 // RUN DISCOVERY SCAN';
+    text = `${sources.length} employer source(s) configured. Run a discovery scan to ingest & rank open roles!`;
+    btnLabel = 'Scan Employer Boards →';
+    btnAction = 'triggerDiscoveryRun();';
+  } else {
+    label = 'DECISION CENTRE READY';
+    text = `${jobs.length} canonical job(s) (${strong.length} Tier A/B matches) across ${sources.length} monitored employer source(s).`;
+    btnLabel = 'Review Ranked Jobs →';
+    btnAction = "switchView('jobs');";
+  }
+
+  bar.innerHTML = `
+    <div>
+      <div class="ns-label">${label}</div>
+      <div class="ns-text">${text}</div>
+    </div>
+    <button type="button" class="btn btn-sm btn-lime" onclick="${btnAction}">${btnLabel}</button>
+  `;
 }
 
 function renderDashboard(dash) {
   const c = dash.counts || {};
-  const potentialCount = Math.max(0, (c.jobs_total ?? 0) - (c.jobs_applied ?? 0));
+  const w = STATE.worker || {};
+
   document.getElementById('footer-datadir').textContent = `DATA: ${dash.data_dir}`;
+  document.getElementById('footer-worker').textContent = `WORKER: ${(w.state || 'stopped').toUpperCase()}`;
+
   document.getElementById('kpi-approved-facts').textContent = c.facts_approved ?? 0;
   document.getElementById('kpi-pending-facts').textContent = c.facts_pending_consent ?? 0;
-  document.getElementById('kpi-potential-jobs').textContent = potentialCount;
+  document.getElementById('kpi-sources').textContent = c.sources_total ?? 0;
+  document.getElementById('kpi-strong-matches').textContent = c.jobs_strong_matches ?? 0;
+  document.getElementById('kpi-verified-active').textContent = c.jobs_verified_active ?? 0;
   document.getElementById('kpi-applied-jobs').textContent = c.jobs_applied ?? 0;
   document.getElementById('kpi-interviews').textContent = c.jobs_interviews ?? 0;
-  document.getElementById('kpi-sent').textContent = c.emails_sent ?? 0;
   document.getElementById('kpi-replies').textContent = c.inbox_replies ?? 0;
-  document.getElementById('kpi-forms').textContent = c.forms_pending ?? 0;
 
   document.getElementById('badge-pending-facts').textContent = c.facts_pending_consent ?? 0;
+  document.getElementById('badge-sources').textContent = c.sources_total ?? 0;
   document.getElementById('badge-jobs').textContent = c.jobs_total ?? 0;
   document.getElementById('badge-mail').textContent = (c.emails_pending_approval ?? 0) + (c.inbox_replies ?? 0);
   document.getElementById('badge-forms').textContent = c.forms_pending ?? 0;
 
-  const alerts = [];
-  if (STATE.onboarding && !STATE.onboarding.completed) {
-    alerts.push(`
-      <div class="banner warn">
-        <span>FIRST-TIME SETUP: Drop your resume, verify auto-pulled details, and connect your OAuth2 mail account in 2 minutes (zero CLI).</span>
-        <button class="btn btn-sm btn-black" onclick="switchView('onboarding')">Start Guided Setup</button>
+  // Honest Worker Status Banner
+  const wb = document.getElementById('worker-status-banner');
+  if (wb) {
+    const cls = w.online ? (w.paused ? 'warn' : 'ok') : 'warn';
+    wb.innerHTML = `
+      <div class="banner ${cls}">
+        <span><strong>DISCOVERY WORKER: ${(w.state || 'stopped').toUpperCase()}</strong> — ${esc(w.note || '')} (Queue depth: ${w.queue_depth ?? 0})</span>
+        <button class="btn btn-sm btn-black" onclick="triggerDiscoveryRun()">Run Scan Now</button>
       </div>
-    `);
+    `;
+  }
+
+  const alerts = [];
+  if (c.sources_failing > 0) {
+    alerts.push(`<div class="banner danger"><span>SOURCE ATTENTION: ${c.sources_failing} job source(s) reported an error on their last check.</span><button class="btn btn-sm btn-black" onclick="switchView('sources')">Inspect Sources</button></div>`);
   }
   if (c.facts_pending_consent > 0) {
-    alerts.push(`
-      <div class="banner warn">
-        <span>TRANSPARENCY NOTICE: ${c.facts_pending_consent} discovered fact(s) are waiting for your consent before use.</span>
-        <button class="btn btn-sm btn-black" onclick="switchView('consent')">Review Now</button>
-      </div>
-    `);
+    alerts.push(`<div class="banner warn"><span>CONSENT GATE: ${c.facts_pending_consent} fact(s) await your approval before use.</span><button class="btn btn-sm btn-black" onclick="switchView('consent')">Review Facts</button></div>`);
   }
   if (c.interview_invites > 0) {
-    alerts.push(`
-      <div class="banner ok">
-        <span>INTERVIEW SIGNAL DETECTED: ${c.interview_invites} high-priority recruiter/interview reply(s) found in your mailbox!</span>
-        <button class="btn btn-sm btn-black" onclick="switchView('mailbox')">Open Mailbox</button>
-      </div>
-    `);
+    alerts.push(`<div class="banner ok"><span>RECRUITER SIGNAL: ${c.interview_invites} interview/screen message(s) in your inbox!</span><button class="btn btn-sm btn-black" onclick="switchView('mailbox')">Open Mailbox</button></div>`);
   }
   document.getElementById('dashboard-alerts').innerHTML = alerts.join('');
 
   const events = dash.recent_events || [];
   const tbody = document.getElementById('events-tbody');
-  if (!events.length) {
-    tbody.innerHTML = '<tr><td colspan="3"><div class="empty-state">No events yet. Start in 00 // Get Started to upload your resume and connect your mail provider.</div></td></tr>';
-    return;
-  }
-  tbody.innerHTML = events.map(e => `
+  tbody.innerHTML = events.length ? events.map(e => `
     <tr>
       <td class="mono">${esc(e.created_at)}</td>
       <td><span class="tag tag-yellow">${esc(e.event_type)}</span></td>
       <td>${esc(e.summary)}</td>
     </tr>
-  `).join('');
+  `).join('') : '<tr><td colspan="3"><div class="empty-state">No audit events recorded yet.</div></td></tr>';
+}
+
+function renderAnalytics(an, integ) {
+  const fMount = document.getElementById('analytics-funnel-mount');
+  if (fMount && an && an.funnel) {
+    const f = an.funnel;
+    const rows = [
+      ['Discovered (Unique)', f.discovered],
+      ['Employer-Verified Active', f.verified_active],
+      ['Hard-Constraint Eligible', f.eligible],
+      ['Shortlisted by Candidate', f.shortlisted],
+      ['Materials Prepared', f.prepared],
+      ['Confirmed Submitted', f.submitted],
+      ['Recruiter Response', f.recruiter_response],
+      ['Qualified Interview', f.interview],
+      ['Offer', f.offer],
+    ];
+    fMount.innerHTML = `
+      <div class="mono" style="display:grid;grid-template-columns:1fr auto;gap:6px;">
+        ${rows.map(([lbl, val]) => `<div style="padding:4px 6px;border-bottom:1px solid #ddd;">${esc(lbl)}</div><div style="padding:4px 8px;font-weight:900;">${val}</div>`).join('')}
+      </div>
+      ${an.effort && an.effort.qualified_interviews_per_hour !== null ? `<div class="mono" style="margin-top:8px;"><strong>Interviews / Hour Logged:</strong> ${an.effort.qualified_interviews_per_hour} (${an.effort.total_hours_logged}h logged)</div>` : ''}
+      ${an.sample_size_warning ? `<div class="mono" style="margin-top:8px;font-size:0.73rem;color:#555;">${esc(an.sample_size_warning)}</div>` : ''}
+    `;
+  }
+
+  const iMount = document.getElementById('integrations-disclosure-mount');
+  if (iMount && integ && integ.network_disclosures) {
+    iMount.innerHTML = integ.network_disclosures.map(d => `
+      <div style="border:2px solid #111;padding:8px 10px;margin-bottom:8px;background:#FFFDF8;">
+        <div style="display:flex;justify-content:space-between;align-items:center;">
+          <strong>${esc(d.integration)}</strong>
+          <span class="tag ${d.active ? 'tag-lime' : ''}">${d.active ? 'ACTIVE' : 'INACTIVE'}</span>
+        </div>
+        <div class="mono" style="font-size:0.74rem;margin-top:4px;color:#444;">${esc(d.data_sent)}</div>
+      </div>
+    `).join('');
+  }
+}
+
+/* ==================== EMPLOYERS & JOB SOURCES ==================== */
+
+function populateEmployerDropdown() {
+  const sel = document.getElementById('src-employer-id');
+  if (!sel) return;
+  const prev = sel.value;
+  sel.innerHTML = `<option value="">— Select employer (${STATE.employers.length}) —</option>` + STATE.employers.map(e =>
+    `<option value="${esc(e.id)}">${esc(e.name)} (${esc(e.priority)})</option>`
+  ).join('');
+  if (prev && STATE.employers.some(e => e.id === prev)) sel.value = prev;
+  else if (STATE.employers.length === 1) sel.value = STATE.employers[0].id;
+}
+
+async function addEmployerAndDetect() {
+  const name = document.getElementById('emp-name').value.trim();
+  const careers_url = document.getElementById('emp-careers-url').value.trim();
+  const canonical_domain = document.getElementById('emp-domain').value.trim();
+  const priority = document.getElementById('emp-priority').value;
+  if (!name) return toast('Enter an Employer Name first.');
+
+  setInlineResult('source-action-result', 'warn', `Saving employer <strong>${esc(name)}</strong> and probing job board...`);
+  try {
+    const emp = await api('/api/employers', { method: 'POST', body: JSON.stringify({ name, careers_url, canonical_domain, priority }) });
+    document.getElementById('emp-name').value = '';
+    document.getElementById('emp-careers-url').value = '';
+    document.getElementById('emp-domain').value = '';
+
+    if (careers_url) {
+      const disc = await api(`/api/employers/${encodeURIComponent(emp.id)}/discover-source`, { method: 'POST', body: JSON.stringify({ careers_url }) });
+      if (disc.source_type && disc.source_key) {
+        const src = await api('/api/sources', {
+          method: 'POST',
+          body: JSON.stringify({
+            employer_id: emp.id,
+            source_type: disc.source_type,
+            source_key: disc.source_key,
+            region_or_instance: disc.region_or_instance || 'global',
+            base_url: disc.base_url || careers_url,
+            discovery_state: disc.discovery_state,
+          }),
+        });
+        setInlineResult('source-action-result', 'ok', `${esc(disc.message)} Saved source <code>${esc(src.id)}</code>! Click <strong>Scan Now</strong> in the table below to ingest jobs.`);
+      } else {
+        setInlineResult('source-action-result', 'warn', `Saved employer <strong>${esc(emp.name)}</strong>. Auto-detect status: <code>${esc(disc.discovery_state)}</code> — ${esc(disc.message)}`);
+      }
+    } else {
+      setInlineResult('source-action-result', 'ok', `Saved employer <strong>${esc(emp.name)}</strong>. Configure its board slug on the right.`);
+    }
+    refreshAll();
+  } catch (e) {
+    setInlineResult('source-action-result', 'err', `Error: ${esc(e.message)}`);
+  }
+}
+
+async function addSourceDirect() {
+  const employer_id = document.getElementById('src-employer-id').value;
+  const source_type = document.getElementById('src-type').value;
+  const source_key = document.getElementById('src-key').value.trim();
+  const region_or_instance = document.getElementById('src-region').value;
+  const base_url = document.getElementById('src-base-url').value.trim();
+  if (!employer_id || !source_key) return toast('Select an Employer and enter the Board Token / Slug.');
+
+  setInlineResult('source-action-result', 'warn', `Configuring & testing ${esc(source_type.toUpperCase())} source '${esc(source_key)}'...`);
+  try {
+    const src = await api('/api/sources', { method: 'POST', body: JSON.stringify({ employer_id, source_type, source_key, region_or_instance, base_url }) });
+    const testRes = await api(`/api/sources/${encodeURIComponent(src.id)}/test`, { method: 'POST', body: '{}' });
+    if (testRes.ok) {
+      setInlineResult('source-action-result', 'ok', `Source <code>${esc(src.id)}</code> verified (state: <strong>${esc(testRes.discovery_state)}</strong>, ${testRes.records_returned} published posting(s)). Click <strong>Scan Now</strong> to ingest!`);
+    } else {
+      setInlineResult('source-action-result', 'err', `Source saved, but test failed (${esc(testRes.error_code)}): ${esc(testRes.error)}`);
+    }
+    document.getElementById('src-key').value = '';
+    refreshAll();
+  } catch (e) {
+    setInlineResult('source-action-result', 'err', `Error: ${esc(e.message)}`);
+  }
+}
+
+async function testSourceNow(id) {
+  setInlineResult('source-action-result', 'warn', `Testing connection for <code>${esc(id)}</code>...`);
+  try {
+    const res = await api(`/api/sources/${encodeURIComponent(id)}/test`, { method: 'POST', body: '{}' });
+    if (res.ok) {
+      setInlineResult('source-action-result', 'ok', `<strong>Test OK (${esc(res.discovery_state)}):</strong> ${res.records_returned} published job(s) returned.`);
+    } else {
+      setInlineResult('source-action-result', 'err', `<strong>Test Failed (${esc(res.error_code)}):</strong> ${esc(res.error)}`);
+    }
+    refreshAll();
+  } catch (e) { setInlineResult('source-action-result', 'err', esc(e.message)); }
+}
+
+async function scanSingleSourceNow(id) {
+  setInlineResult('source-action-result', 'warn', `Scanning source <code>${esc(id)}</code>, deduplicating, and scoring matches...`);
+  try {
+    const res = await api(`/api/sources/${encodeURIComponent(id)}/run`, { method: 'POST', body: '{}' });
+    if (res.ok) {
+      const r = res.run;
+      setInlineResult('source-action-result', 'ok', `<strong>Scan Complete:</strong> ${r.records_seen} seen · ${r.jobs_created} new · ${r.jobs_updated} updated · ${r.duplicates_found} possible duplicate(s) (${r.duration_ms} ms).`);
+    } else {
+      setInlineResult('source-action-result', 'err', `<strong>Scan Error (${esc(res.error_code)}):</strong> ${esc(res.error)}`);
+    }
+    refreshAll();
+  } catch (e) { setInlineResult('source-action-result', 'err', esc(e.message)); }
+}
+
+async function triggerDiscoveryRun() {
+  try {
+    const res = await api('/api/discovery/run', { method: 'POST', body: JSON.stringify({ background_drain: true }) });
+    toast(`Queued Discovery Task ${res.task_id}! Syncing results shortly...`);
+    setInlineResult('source-action-result', 'ok', `Enqueued Discovery Task <code>${esc(res.task_id)}</code>. Refreshing...`);
+    setTimeout(refreshAll, 1800);
+  } catch (e) { toast(e.message); }
+}
+
+async function toggleDiscoveryPause() {
+  const paused = !!(STATE.discoveryControl && STATE.discoveryControl.paused);
+  try {
+    await api(paused ? '/api/discovery/resume' : '/api/discovery/pause', { method: 'POST', body: '{}' });
+    toast(paused ? 'Resumed scheduled discovery.' : 'Paused scheduled discovery.');
+    refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+function renderSources() {
+  const pauseBtn = document.getElementById('btn-pause-resume');
+  if (pauseBtn && STATE.discoveryControl) {
+    pauseBtn.textContent = STATE.discoveryControl.paused ? 'Resume Scheduled Scans' : 'Pause Scheduled Scans';
+  }
+
+  const tbody = document.getElementById('sources-tbody');
+  if (tbody) {
+    tbody.innerHTML = STATE.sources.length ? STATE.sources.map(s => {
+      const stCls = s.discovery_state === 'test_succeeded' ? 'tag-lime' : (s.last_error_code ? 'tag-coral' : 'tag-yellow');
+      return `
+        <tr>
+          <td>
+            <strong>${esc(s.employer_name || s.employer_id)}</strong>
+            <div class="mono" style="font-size:0.75rem;">${esc(s.source_type.toUpperCase())} :: <code>${esc(s.source_key)}</code> (${esc(s.region_or_instance)})</div>
+          </td>
+          <td><span class="tag ${stCls}">${esc(s.discovery_state)}</span></td>
+          <td class="mono">Every ${s.poll_interval_minutes}m</td>
+          <td class="mono" style="font-size:0.75rem;">
+            <div>OK: ${esc(s.last_success_at || 'never')}</div>
+            ${s.last_error_code ? `<div style="color:#B00020;font-weight:800;">ERR (${esc(s.last_error_code)}): ${esc(s.last_error_summary)}</div>` : ''}
+          </td>
+          <td>
+            <div class="btn-row">
+              <button class="btn btn-sm btn-yellow" onclick="testSourceNow('${esc(s.id)}')">Test</button>
+              <button class="btn btn-sm btn-lime" onclick="scanSingleSourceNow('${esc(s.id)}')">Scan Now</button>
+            </div>
+          </td>
+        </tr>
+      `;
+    }).join('') : '<tr><td colspan="5"><div class="empty-state">No employer job sources configured yet. Add an employer above!</div></td></tr>';
+  }
+
+  const rbody = document.getElementById('source-runs-tbody');
+  if (rbody) {
+    rbody.innerHTML = STATE.sourceRuns.length ? STATE.sourceRuns.map(r => `
+      <tr>
+        <td class="mono">${esc(r.started_at)}</td>
+        <td><strong>${esc(r.employer_name || r.source_key || r.source_id)}</strong> <span class="tag">${esc(r.source_type || '')}</span></td>
+        <td><span class="tag ${r.status === 'succeeded' ? 'tag-lime' : 'tag-coral'}">${esc(r.status)}</span></td>
+        <td class="mono">${r.records_seen} seen / ${r.jobs_created} new / ${r.jobs_updated} upd / ${r.duplicates_found} dup</td>
+        <td class="mono" style="font-size:0.74rem;">${r.duration_ms}ms ${r.error_code ? `| ERR: ${esc(r.error_code)}` : ''}</td>
+      </tr>
+    `).join('') : '<tr><td colspan="5"><div class="empty-state">No source scans recorded yet.</div></td></tr>';
+  }
+}
+
+/* ==================== FACTS, PORTFOLIO & PROFILE ==================== */
+
+function jumpToFacts(status) {
+  switchView('consent');
+  const btn = document.querySelector(`#fact-filter-tabs .subtab[data-filter="${status}"]`);
+  filterFacts(status, btn);
 }
 
 function filterFacts(status, btn) {
@@ -807,32 +861,38 @@ function filterFacts(status, btn) {
 }
 
 function renderFacts() {
-  const rows = STATE.facts.filter(f => STATE.factFilter === 'all' || f.consent_status === STATE.factFilter);
+  const rows = STATE.facts.filter(f => {
+    if (STATE.factFilter === 'all') return true;
+    if (STATE.factFilter === 'rejected') return ['rejected', 'redacted'].includes(f.consent_status);
+    return f.consent_status === STATE.factFilter;
+  });
   const tbody = document.getElementById('facts-tbody');
+  if (!tbody) return;
   if (!rows.length) {
-    tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state">No profile facts in this filter yet. Upload your resume in 00 // Get Started or run discovery above.</div></td></tr>';
+    tbody.innerHTML = '<tr><td colspan="6"><div class="empty-state">No facts in this filter.</div></td></tr>';
     return;
   }
   tbody.innerHTML = rows.map(f => {
     const tagCls = f.consent_status === 'approved' ? 'tag-lime' : (f.consent_status === 'pending_review' ? 'tag-yellow' : 'tag-coral');
     return `
       <tr>
-        <td class="mono">#${f.id}</td>
+        <td class="mono">#${f.id} <span class="tag">v${f.version_number || 1}</span></td>
         <td>
           <span class="tag tag-black">${esc(f.category)}</span>
           <div class="mono" style="margin-top:4px;font-weight:700;">${esc(f.fact_key)}</div>
         </td>
         <td><input type="text" id="fact-val-${f.id}" value="${esc(f.fact_value)}" /></td>
-        <td class="mono">
+        <td class="mono" style="font-size:0.75rem;">
           <div><strong>SRC:</strong> ${esc(f.source)}</div>
-          <div><strong>USE:</strong> ${esc(f.planned_usage)}</div>
-          ${f.source_url ? `<a href="${esc(safeUrl(f.source_url))}" target="_blank" rel="noopener noreferrer">source link &nearr;</a>` : ''}
+          <div><strong>SCOPES:</strong> ${esc(f.approved_for_usage || f.planned_usage)}</div>
+          ${f.source_url ? `<a href="${esc(safeUrl(f.source_url))}" target="_blank" rel="noopener noreferrer">source &nearr;</a>` : ''}
         </td>
         <td><span class="tag ${tagCls}">${esc(f.consent_status)}</span></td>
         <td>
           <div class="btn-row">
             <button class="btn btn-sm btn-lime" onclick="updateFact(${f.id}, 'approved')">Approve</button>
-            <button class="btn btn-sm btn-coral" onclick="updateFact(${f.id}, 'rejected')">Exclude</button>
+            <button class="btn btn-sm btn-coral" onclick="revokeFact(${f.id})">Revoke</button>
+            <button class="btn btn-sm" onclick="showFactVersions(${f.id})">History</button>
           </div>
         </td>
       </tr>
@@ -847,8 +907,32 @@ async function updateFact(id, consent_status) {
       method: 'PATCH',
       body: JSON.stringify({ consent_status, fact_value: valInput ? valInput.value : undefined }),
     });
-    toast(`Fact #${id} marked ${consent_status.toUpperCase()}`);
+    toast(`Fact #${id} saved (${consent_status.toUpperCase()})`);
     refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+async function revokeFact(id) {
+  try {
+    await api(`/api/facts/${id}/revoke`, { method: 'POST', body: JSON.stringify({ reason: 'Revoked in Consent Ledger' }) });
+    toast(`Revoked Fact #${id} (any unsent drafts/forms using it were flagged for review).`);
+    refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+async function showFactVersions(id) {
+  try {
+    const res = await api(`/api/facts/${id}/versions`);
+    const box = document.getElementById('fact-versions-box');
+    box.innerHTML = `
+      <div class="inline-result warn">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <strong>REVISION HISTORY FOR FACT #${id}</strong>
+          <button class="btn btn-sm" onclick="document.getElementById('fact-versions-box').innerHTML=''">Close</button>
+        </div>
+        ${(res.versions || []).map(v => `<div>v${v.version_number} [${esc(v.consent_status)}] "${esc(v.fact_value)}" — src: ${esc(v.source)} (${esc(v.created_at)})</div>`).join('')}
+      </div>
+    `;
   } catch (e) { toast(e.message); }
 }
 
@@ -861,7 +945,7 @@ async function approveAllFacts() {
 }
 
 async function runEnrichment() {
-  toast('Uploading & discovering facts...');
+  toast('Running profile discovery...');
   try {
     const payload = {
       github: document.getElementById('enrich-github').value.trim(),
@@ -878,9 +962,9 @@ async function runEnrichment() {
       payload.linkedin_b64 = await fileToBase64(lInput.files[0]);
     }
     const res = await api('/api/enrich', { method: 'POST', body: JSON.stringify(payload) });
-    toast(`Discovery complete! ${res.pending_review_count} fact(s) queued for consent.`);
+    toast(`Discovery complete: ${res.pending_review_count} fact(s) awaiting consent.`);
     refreshAll();
-  } catch (e) { toast(`Enrich failed: ${e.message}`); }
+  } catch (e) { toast(e.message); }
 }
 
 async function addCustomFact() {
@@ -897,33 +981,59 @@ async function addCustomFact() {
     });
     document.getElementById('new-fact-key').value = '';
     document.getElementById('new-fact-val').value = '';
-    toast('Custom approved fact saved!');
+    toast('Saved approved fact!');
+    refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+async function addPortfolioItem() {
+  const title = document.getElementById('pf-title').value.trim();
+  if (!title) return toast('Enter a Project / Sample Title.');
+  try {
+    await api('/api/portfolio', {
+      method: 'POST',
+      body: JSON.stringify({
+        title,
+        url_or_path: document.getElementById('pf-url').value.trim(),
+        role_performed: document.getElementById('pf-role').value.trim(),
+        tools_csv: document.getElementById('pf-tools').value.trim(),
+        job_families_csv: document.getElementById('pf-families').value.trim(),
+        share_permission: document.getElementById('pf-perm').value,
+        results: document.getElementById('pf-results').value.trim(),
+      }),
+    });
+    ['pf-title', 'pf-url', 'pf-role', 'pf-tools', 'pf-families', 'pf-results'].forEach(id => { document.getElementById(id).value = ''; });
+    toast('Portfolio item saved!');
     refreshAll();
   } catch (e) { toast(e.message); }
 }
 
 function renderMasterProfile(prof) {
-  document.getElementById('profile-approved-badge').textContent = `${prof.approved_count || 0} APPROVED FACTS`;
+  document.getElementById('profile-approved-badge').textContent = `${prof.approved_count || 0} APPROVED (${prof.profile_version_id || 'profile-0'})`;
   const byCat = prof.approved_by_category || {};
   const keys = Object.keys(byCat);
   const body = document.getElementById('master-profile-body');
-  if (!keys.length) {
-    body.innerHTML = '<div class="empty-state">No approved profile facts yet. Complete 00 // Get Started to assemble your Master Profile.</div>';
-  } else {
-    body.innerHTML = keys.map(cat => `
-      <div style="margin-bottom:14px;">
-        <div style="margin-bottom:6px;"><span class="tag tag-black">${esc(cat.replace(/_/g, ' '))}</span></div>
-        ${byCat[cat].map(f => `<div class="mono" style="padding:6px 8px;border:2px solid #111;margin-bottom:5px;background:#FFFDF8;"><strong>${esc(f.fact_key)}:</strong> ${esc(f.fact_value)}</div>`).join('')}
+  body.innerHTML = keys.length ? keys.map(cat => `
+    <div style="margin-bottom:12px;">
+      <div style="margin-bottom:4px;"><span class="tag tag-black">${esc(cat)}</span></div>
+      ${byCat[cat].map(f => `<div class="mono" style="padding:5px 8px;border:2px solid #111;margin-bottom:4px;background:#FFFDF8;"><strong>${esc(f.fact_key)} (v${f.version_number || 1}):</strong> ${esc(f.fact_value)}</div>`).join('')}
+    </div>
+  `).join('') : '<div class="empty-state">No approved profile facts yet.</div>';
+
+  const pfMount = document.getElementById('portfolio-list-mount');
+  if (pfMount) {
+    const items = STATE.portfolio || [];
+    pfMount.innerHTML = items.length ? items.map(it => `
+      <div class="mono" style="border:2px solid #111;padding:8px;margin-bottom:6px;background:#FFFDF8;">
+        <strong>#${it.id} ${esc(it.title)}</strong> <span class="tag ${it.share_permission === 'approved' ? 'tag-lime' : 'tag-yellow'}">${esc(it.share_permission)}</span>
+        <div>Tools: ${esc(it.tools_csv)} | Families: ${esc(it.job_families_csv)}</div>
+        ${it.url_or_path ? `<a href="${esc(safeUrl(it.url_or_path))}" target="_blank" rel="noopener noreferrer">${esc(it.url_or_path)} &nearr;</a>` : ''}
       </div>
-    `).join('');
-  }
-  if (prof.linkedin_audit_md) {
-    document.getElementById('li-audit-output').innerHTML = `<pre class="code-block">${esc(prof.linkedin_audit_md)}</pre>`;
+    `).join('') : '<div class="mono" style="color:#555;">No portfolio samples added yet.</div>';
   }
 }
 
 async function runLinkedInAudit() {
-  toast('Running 12-point LinkedIn vs. Resume Discrepancy Audit...');
   try {
     const payload = { linkedin_text: document.getElementById('li-audit-text').value.trim() };
     const fInput = document.getElementById('li-audit-file');
@@ -932,66 +1042,284 @@ async function runLinkedInAudit() {
       payload.linkedin_b64 = await fileToBase64(fInput.files[0]);
     }
     const res = await api('/api/linkedin-audit', { method: 'POST', body: JSON.stringify(payload) });
-    const a = res.audit;
-    const fx = a.turnkey_fixes;
-    let html = `
-      <div class="banner ${a.discrepancy_count > 0 ? 'danger' : 'ok'}">
-        <span>SEO SCORE: ${a.credibility_and_seo_score}/100 // DISCREPANCIES: ${a.discrepancy_count} // TURN-OFFS: ${a.turn_off_count}</span>
-      </div>
-    `;
-    if (a.discrepancies.length) {
-      html += `<div style="margin-bottom:12px;"><strong>CRITICAL DISCREPANCIES:</strong>${a.discrepancies.map(d => `<div style="border:2px solid #111;background:#FFE5E5;padding:8px;margin-top:6px;"><strong>[${esc(d.severity)}] ${esc(d.type)}:</strong> ${esc(d.detail)}<div class="mono" style="margin-top:4px;">FIX: ${esc(d.fix)}</div></div>`).join('')}</div>`;
-    }
-    if (a.turn_offs.length) {
-      html += `<div style="margin-bottom:12px;"><strong>RECRUITER TURN-OFFS:</strong>${a.turn_offs.map(t => `<div style="border:2px solid #111;background:#FFF4B8;padding:8px;margin-top:6px;"><strong>[${esc(t.severity)}] ${esc(t.category)}:</strong> ${esc(t.detail)}<div class="mono" style="margin-top:4px;">FIX: ${esc(t.fix)}</div></div>`).join('')}</div>`;
-    }
-    html += `
-      <div style="margin-bottom:12px;">
-        <strong>COPY-PASTEABLE 220-CHAR HEADLINES:</strong>
-        ${fx.headlines_220_char.map(h => `<div style="display:flex;justify-content:space-between;gap:8px;align-items:center;border:2px solid #111;padding:8px;margin-top:6px;background:#FFF;"><span class="mono">${esc(h)}</span><button class="btn btn-sm btn-lime" onclick="copyText(${JSON.stringify(h)})">Copy</button></div>`).join('')}
-      </div>
-      <div>
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-          <strong>REWRITTEN ABOUT SECTION:</strong>
-          <button class="btn btn-sm btn-lime" onclick="copyText(${JSON.stringify(fx.rewritten_about_section)})">Copy About</button>
-        </div>
-        <pre class="code-block">${esc(fx.rewritten_about_section)}</pre>
-      </div>
-    `;
-    document.getElementById('li-audit-output').innerHTML = html;
-    toast(`Audit done: ${a.discrepancy_count} discrepancies & ${a.turn_off_count} turn-offs surfaced.`);
-  } catch (e) { toast(`Audit error: ${e.message}`); }
+    document.getElementById('li-audit-output').innerHTML = `<pre class="code-block">${esc(res.markdown)}</pre>`;
+    toast('Consistency check complete!');
+  } catch (e) { toast(e.message); }
 }
 
-function copyText(txt) {
-  navigator.clipboard.writeText(txt).then(() => toast('Copied to clipboard!'));
+/* ==================== RANKED JOBS, EVIDENCE MATCHING & APPLICATIONS ==================== */
+
+const APP_STAGES = [
+  'Discovered', 'Needs Review', 'Shortlisted', 'Preparing', 'Ready for Submission',
+  'Submitted', 'Recruiter Contact', 'Phone Screen', 'Technical', 'Assessment',
+  'Onsite / Final', 'Interviewing', 'Offer', 'Accepted', 'Rejected', 'Withdrawn', 'Closed',
+];
+const QUEUE_STAGES = new Set(['Discovered', 'Needs Review', 'Shortlisted', 'Saved', 'Preparing', 'Tailored', 'Ready for Submission']);
+const INTERVIEW_STAGES = new Set(['Phone Screen', 'Technical', 'Assessment', 'Onsite / Final', 'Interviewing', 'Offer', 'Accepted']);
+
+function jumpToJobs(flt) {
+  switchView('jobs');
+  const btn = document.querySelector(`#job-filter-tabs .subtab[data-jfilter="${flt}"]`);
+  filterJobs(flt, btn);
+}
+
+function filterJobs(flt, btn) {
+  STATE.jobFilter = flt;
+  document.querySelectorAll('#job-filter-tabs .subtab').forEach(b => b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  renderJobs();
+}
+
+async function rematchAllJobs() {
+  toast('Recomputing eligibility & fit assessments from current approved profile...');
+  for (const j of STATE.jobs) {
+    await api(`/api/jobs/${encodeURIComponent(j.id)}/match`, { method: 'POST', body: '{}' });
+  }
+  toast('All jobs re-scored!');
+  refreshAll();
+}
+
+function renderJobs() {
+  const allJobs = STATE.jobs || [];
+  const strongJobs = allJobs.filter(j => ['A', 'B'].includes(j.fit_tier));
+  const potentialJobs = allJobs.filter(j => QUEUE_STAGES.has(j.stage));
+  const appliedJobs = allJobs.filter(j => !QUEUE_STAGES.has(j.stage));
+  const interviewJobs = allJobs.filter(j => INTERVIEW_STAGES.has(j.stage));
+
+  document.getElementById('cnt-jobs-all').textContent = allJobs.length;
+  document.getElementById('cnt-jobs-strong').textContent = strongJobs.length;
+  document.getElementById('cnt-jobs-potential').textContent = potentialJobs.length;
+  document.getElementById('cnt-jobs-applied').textContent = appliedJobs.length;
+  document.getElementById('cnt-jobs-interviews').textContent = interviewJobs.length;
+
+  const visible = STATE.jobFilter === 'strong' ? strongJobs
+    : STATE.jobFilter === 'potential' ? potentialJobs
+    : STATE.jobFilter === 'applied' ? appliedJobs
+    : STATE.jobFilter === 'interviews' ? interviewJobs
+    : allJobs;
+
+  const tbody = document.getElementById('jobs-tbody');
+  if (!visible.length) {
+    tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state">No jobs in this view. Configure target employers in 04 // Employers &amp; Sources and click Scan!</div></td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = visible.map(j => {
+    const tierCls = j.fit_tier === 'A' ? 'tag-lime' : (j.fit_tier === 'B' ? 'tag-blue' : (j.fit_tier === 'Exclude' ? 'tag-coral' : 'tag-yellow'));
+    const eligCls = j.eligibility_status === 'eligible' ? 'tag-lime' : (j.eligibility_status === 'ineligible' ? 'tag-coral' : 'tag-yellow');
+    const actCls = j.active_status === 'verified_active' ? 'tag-lime' : (j.active_status === 'closed_or_removed' ? 'tag-coral' : 'tag-yellow');
+    const stageOpts = APP_STAGES.map(s => `<option value="${s}" ${j.stage === s ? 'selected' : ''}>${s}</option>`).join('');
+
+    return `
+      <tr>
+        <td>
+          <strong>${esc(j.role)}</strong> · ${esc(j.company)}
+          <div class="mono" style="font-size:0.74rem;margin-top:3px;">
+            ${esc(j.location || 'Location unspecified')} (${esc(j.workplace_type || 'unknown')})
+            ${j.salary_band ? ` | ${esc(j.salary_band)}` : ''}
+          </div>
+          <div class="mono" style="font-size:0.72rem;color:#444;margin-top:3px;">
+            Published: <strong>${esc((j.source_published_at || '').slice(0, 10) || 'unknown')}</strong> |
+            First seen: ${esc((j.first_seen_at || j.created_at || '').slice(0, 16))}
+            ${j.url ? ` | <a href="${esc(safeUrl(j.url))}" target="_blank" rel="noopener noreferrer">Posting &nearr;</a>` : ''}
+          </div>
+          ${j.possible_duplicate_of ? `<div style="margin-top:4px;"><span class="tag tag-yellow">POSSIBLE DUPLICATE OF ${esc(j.possible_duplicate_of)}</span></div>` : ''}
+        </td>
+        <td>
+          <div><span class="tag ${tierCls}">TIER ${esc(j.fit_tier || 'Unscored')}</span> ${j.fit_score != null ? `<strong class="mono">${j.fit_score}/100</strong>` : ''}</div>
+          <div style="margin-top:4px;"><span class="tag ${eligCls}">ELIG: ${esc(j.eligibility_status || 'unknown')}</span></div>
+        </td>
+        <td>
+          <span class="tag ${actCls}">${esc(j.active_status || 'unknown')}</span>
+          <div class="mono" style="font-size:0.72rem;margin-top:4px;">SRC: ${esc(j.source_type || j.ats_type || 'manual')}</div>
+        </td>
+        <td><select onchange="updateJobStage('${esc(j.id)}', this.value)">${stageOpts}</select></td>
+        <td>
+          <div class="btn-row">
+            <button class="btn btn-sm btn-lime" onclick="inspectJob('${esc(j.id)}')">Evidence &amp; Prep</button>
+            <button class="btn btn-sm btn-blue" onclick="planFormForJob('${esc(j.id)}')">Form Plan</button>
+            <button class="btn btn-sm" onclick="verifyJobNow('${esc(j.id)}')">Verify</button>
+            <button class="btn btn-sm btn-coral" onclick="excludeJobNow('${esc(j.id)}')">Exclude</button>
+          </div>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+
+async function verifyJobNow(id) {
+  try {
+    const res = await api(`/api/jobs/${encodeURIComponent(id)}/verify`, { method: 'POST', body: '{}' });
+    toast(`Job ${id} status: ${res.active_status}`);
+    refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+async function excludeJobNow(id) {
+  try {
+    await api(`/api/jobs/${encodeURIComponent(id)}/exclude`, { method: 'POST', body: JSON.stringify({ reason: 'Excluded from dashboard queue' }) });
+    toast(`Excluded ${id}`);
+    refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+async function updateJobStage(id, stage) {
+  try {
+    await api(`/api/jobs/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ stage }) });
+    toast(`Application status -> ${stage}`);
+    refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+async function prepareWorkspaceNow(id) {
+  toast('Preparing evidence-backed application workspace...');
+  try {
+    await api(`/api/jobs/${encodeURIComponent(id)}/prepare-application`, { method: 'POST', body: '{}' });
+    toast('Application workspace prepared!');
+    inspectJob(id);
+    refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+async function markSubmittedModal(id) {
+  const ref = prompt('Enter confirmation ID or receipt note (leave blank if none):', 'Submitted via employer portal');
+  if (ref === null) return;
+  const mins = prompt('Optional: approximate minutes spent on this application (for interviews/hour analytics):', '15');
+  try {
+    await api(`/api/applications/${encodeURIComponent(id)}/mark-submitted`, {
+      method: 'POST',
+      body: JSON.stringify({ confirmation_ref: ref, effort_minutes: mins && !isNaN(parseInt(mins, 10)) ? parseInt(mins, 10) : null }),
+    });
+    toast(`Confirmed submission receipt for ${id}!`);
+    inspectJob(id);
+    refreshAll();
+  } catch (e) { toast(e.message); }
+}
+
+async function inspectJob(id) {
+  try {
+    const res = await api(`/api/jobs/${encodeURIComponent(id)}/artifacts`);
+    const card = document.getElementById('job-inspector-card');
+    card.style.display = 'block';
+    const j = res.job;
+    const asmt = res.assessment;
+    const app = res.application;
+    document.getElementById('inspector-title').textContent = `${j.role} · ${j.company}`;
+
+    const dlHtml = (res.downloads || []).map(d => `<a class="btn btn-sm btn-lime" href="${esc(d.url)}" target="_blank">Download ${esc(d.name)}</a>`).join('');
+    document.getElementById('inspector-downloads').innerHTML = `
+      <button class="btn btn-sm btn-lime" onclick="prepareWorkspaceNow('${esc(id)}')">Prepare Tailored Workspace</button>
+      <button class="btn btn-sm btn-blue" onclick="exportJobDocs('${esc(id)}')">Compile PDF &amp; DOCX</button>
+      <button class="btn btn-sm btn-yellow" onclick="markSubmittedModal('${esc(id)}')">Confirm Submitted Receipt</button>
+      ${dlHtml}
+    `;
+
+    let html = '';
+    if (asmt) {
+      const dims = asmt.dimensions || {};
+      html += `
+        <div class="banner ${asmt.eligibility_status === 'ineligible' ? 'danger' : (asmt.fit_tier === 'A' ? 'ok' : 'warn')}">
+          <span><strong>FIT: ${asmt.fit_score ?? 'N/A'}/100 (TIER ${esc(asmt.fit_tier)})</strong> · ELIGIBILITY: <strong>${esc(asmt.eligibility_status.toUpperCase())}</strong> · ACTIVITY: <strong>${esc(j.active_status)}</strong> · PRIORITY: <strong>${esc(asmt.priority_label)}</strong></span>
+        </div>
+        <div class="mono" style="margin-bottom:12px;"><strong>RECOMMENDED NEXT STEP:</strong> ${esc(asmt.recommended_action)}</div>
+        <div class="grid-2" style="margin-bottom:14px;">
+          <div style="border:2px solid #111;padding:10px;background:#FFFDF8;" class="mono">
+            <strong>6-DIMENSION FIT BREAKDOWN (Profile ${esc(asmt.candidate_profile_version_id)}):</strong>
+            <div>Responsibilities: ${dims.responsibilities ?? 0}/25 | Skills: ${dims.skills ?? 0}/25 | Projects: ${dims.projects ?? 0}/20</div>
+            <div>Seniority: ${dims.seniority ?? 0}/10 | Domain: ${dims.domain ?? 0}/10 | Preferences: ${dims.preferences ?? 0}/10</div>
+            <div style="margin-top:8px;"><strong>ELIGIBILITY CHECKS:</strong></div>
+            ${(asmt.eligibility_checks || []).map(c => `<div>[${esc(c.status.toUpperCase())}] ${esc(c.name)}: ${esc(c.reason)}</div>`).join('')}
+          </div>
+          <div style="border:2px solid #111;padding:10px;background:#FFFDF8;" class="mono">
+            <strong>REQUIREMENT EVIDENCE (${(asmt.evidence || []).length}):</strong>
+            ${(asmt.evidence || []).slice(0, 6).map(ev => `<div style="margin-top:4px;">[${esc(ev.match_strength.toUpperCase())}] ${esc(ev.requirement_text.slice(0, 95))} — <em>${esc(ev.explanation)}</em></div>`).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    if ((res.portfolio_matches || []).length) {
+      html += `<div style="border:2px solid #111;background:#ECFFB3;padding:10px;margin-bottom:12px;" class="mono"><strong>MATCHED PORTFOLIO SAMPLES:</strong> ${res.portfolio_matches.map(p => `${esc(p.title)} (${esc(p.reason)})`).join(' · ')}</div>`;
+    }
+
+    if (res.resume_audit && res.resume_audit.categories) {
+      const cats = res.resume_audit.categories;
+      html += `
+        <div style="border:2px solid #111;background:#FFFDF0;padding:10px;margin-bottom:12px;" class="mono">
+          <strong>5-CATEGORY RESUME DIAGNOSTICS:</strong>
+          ATS Readability: <strong>${cats.ats_readability.score}/100</strong> |
+          Role Relevance: <strong>${cats.role_relevance.score}/100</strong> |
+          Achievement Quality: <strong>${cats.achievement_quality.score}/100</strong> |
+          Authenticity: <strong>${cats.authenticity_and_consistency.score}/100</strong> |
+          Human Readability: <strong>${cats.human_readability.score}/100</strong>
+          ${(res.resume_audit.priority_fixes || []).length ? `<div style="margin-top:6px;">${res.resume_audit.priority_fixes.slice(0, 4).map(f => `• ${esc(f)}`).join('<br/>')}</div>` : ''}
+        </div>
+      `;
+    }
+
+    const resText = (res.artifacts && res.artifacts['resume.md']) || '';
+    html += `
+      <div style="margin-bottom:14px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <span class="tag tag-black">JOB-SPECIFIC RESUME (resume.md)</span>
+          <button class="btn btn-sm btn-lime" onclick="saveAndScoreJobResume('${esc(id)}')">Save &amp; Run Diagnostics</button>
+        </div>
+        <textarea id="live-resume-editor" style="min-height:200px;">${esc(resText)}</textarea>
+      </div>
+    `;
+
+    if (app && (app.events || []).length) {
+      html += `<div class="mono" style="margin-bottom:12px;"><strong>APPLICATION TIMELINE:</strong> ${(app.events || []).map(ev => `[${esc(ev.created_at)}] ${esc(ev.summary)}`).join(' | ')}</div>`;
+    }
+
+    const postText = (res.artifacts && res.artifacts['posting.md']) || j.description_plain || '';
+    if (postText) {
+      html += `<div><div style="margin-bottom:6px;"><span class="tag tag-black">ORIGINAL JOB DESCRIPTION</span></div><pre class="code-block">${esc(postText)}</pre></div>`;
+    }
+
+    document.getElementById('inspector-body').innerHTML = html;
+    card.scrollIntoView({ behavior: 'smooth' });
+  } catch (e) { toast(e.message); }
+}
+
+async function saveAndScoreJobResume(id) {
+  const ed = document.getElementById('live-resume-editor');
+  try {
+    await api(`/api/jobs/${encodeURIComponent(id)}/resume`, { method: 'POST', body: JSON.stringify({ content: ed ? ed.value : undefined, autofix: true }) });
+    toast('Saved & evaluated resume!');
+    inspectJob(id);
+  } catch (e) { toast(e.message); }
+}
+
+async function exportJobDocs(id) {
+  try {
+    const res = await api(`/api/jobs/${encodeURIComponent(id)}/export`, { method: 'POST', body: '{}' });
+    toast(`Compiled ${(res.exported || []).length} file(s)!`);
+    inspectJob(id);
+  } catch (e) { toast(e.message); }
 }
 
 async function fetchJobUrl() {
   const rawUrl = document.getElementById('job-url').value.trim();
-  if (!rawUrl) {
-    setInlineResult('job-fetch-result', 'warn', 'Paste a job posting URL first (e.g. https://jobs.ashbyhq.com/... or Greenhouse/Lever URL).');
-    return toast('Paste a job posting URL first.');
-  }
+  if (!rawUrl) return toast('Paste a job posting URL first.');
   const url = safeUrl(rawUrl);
   document.getElementById('job-url').value = url;
-  setInlineResult('job-fetch-result', 'warn', 'Fetching job posting metadata & description...');
+  setInlineResult('job-fetch-result', 'warn', 'Fetching job posting safely...');
   try {
     const res = await api('/api/jobs/fetch-url', { method: 'POST', body: JSON.stringify({ url }) });
     if (res.company) document.getElementById('job-company').value = res.company;
     if (res.role) document.getElementById('job-role').value = res.role;
     if (res.location) document.getElementById('job-location').value = res.location;
     if (res.posting_text) document.getElementById('job-posting').value = res.posting_text;
-    setInlineResult('job-fetch-result', 'ok', `Fetched <strong>${esc(res.company || 'Company')}</strong> — ${esc(res.role || 'Role')} (${esc((res.ats_type || 'web').toUpperCase())}). Review fields below and click <strong>Add &amp; Build Form Plan</strong>.`);
-    toast(`Fetched ${res.company} — ${res.role}!`);
+    setInlineResult('job-fetch-result', 'ok', `Fetched <strong>${esc(res.company)}</strong> — ${esc(res.role)}.`);
   } catch (e) {
-    setInlineResult('job-fetch-result', 'err', `Could not auto-fetch URL (${esc(e.message)}). Some sites block automated scrapers — you can still fill Company, Role &amp; paste the Job Description below.`);
-    toast(`Fetch failed: ${e.message}`);
+    setInlineResult('job-fetch-result', 'err', `Fetch error: ${esc(e.message)}`);
   }
 }
 
 async function addJob(buildFormAfter = false) {
   try {
+    const daysVal = document.getElementById('job-days').value;
     const res = await api('/api/jobs', {
       method: 'POST',
       body: JSON.stringify({
@@ -999,16 +1327,13 @@ async function addJob(buildFormAfter = false) {
         role: document.getElementById('job-role').value.trim(),
         url: document.getElementById('job-url').value.trim(),
         location: document.getElementById('job-location').value.trim(),
-        days_old: parseInt(document.getElementById('job-days').value || '1', 10),
+        days_old: daysVal ? parseInt(daysVal, 10) : null,
         stage: document.getElementById('job-stage').value,
         posting_text: document.getElementById('job-posting').value.trim(),
-        notes: document.getElementById('job-notes').value.trim(),
       }),
     });
-    toast(`Added ${res.job.company} (${res.job.priority_tier})`);
-    ['job-company', 'job-role', 'job-url', 'job-location', 'job-posting', 'job-notes'].forEach(id => {
-      document.getElementById(id).value = '';
-    });
+    toast(`Imported & scored ${res.job.company} (Tier ${res.assessment.fit_tier})!`);
+    ['job-company', 'job-role', 'job-url', 'job-location', 'job-posting'].forEach(id => { document.getElementById(id).value = ''; });
     if (buildFormAfter) await planFormForJob(res.id);
     else refreshAll();
   } catch (e) { toast(e.message); }
@@ -1020,163 +1345,108 @@ async function loadDorks() {
   try {
     const data = await api(`/api/dorks?roles=${roles}&location=${loc}&hours=48`);
     document.getElementById('dorks-output').innerHTML = data.queries.map(q => `
-      <div style="border:2px solid #111;padding:8px 10px;margin-bottom:8px;background:#FFFDF8;display:flex;justify-content:space-between;align-items:center;gap:10px;">
-        <div>
-          <div style="font-weight:800;font-size:0.85rem;">${esc(q.board)}</div>
-          <div class="mono" style="font-size:0.74rem;color:#444;">${esc(q.query)}</div>
-        </div>
-        <a class="btn btn-sm btn-lime" href="${esc(safeUrl(q.fresh_google_url))}" target="_blank" rel="noopener noreferrer">Open &lt;48h &nearr;</a>
+      <div style="border:2px solid #111;padding:6px 8px;margin-bottom:6px;background:#FFFDF8;display:flex;justify-content:space-between;align-items:center;">
+        <span class="mono" style="font-size:0.75rem;">${esc(q.board)}</span>
+        <a class="btn btn-sm btn-lime" href="${esc(safeUrl(q.fresh_google_url))}" target="_blank" rel="noopener noreferrer">Open &nearr;</a>
       </div>
     `).join('');
   } catch (e) { toast(e.message); }
 }
 
-const STAGES = ['Discovered', 'Saved', 'Tailored', 'Applied', 'Phone Screen', 'Technical', 'Onsite / Final', 'Offer', 'Accepted', 'Rejected', 'Withdrawn'];
-const POTENTIAL_STAGES = new Set(['Discovered', 'Saved', 'Tailored']);
-const INTERVIEW_STAGES = new Set(['Phone Screen', 'Technical', 'Onsite / Final', 'Offer', 'Accepted']);
+/* ==================== MAILBOX & FOLLOW-UPS ==================== */
 
-function filterJobs(flt, btn) {
-  STATE.jobFilter = flt;
-  document.querySelectorAll('#job-filter-tabs .subtab').forEach(b => b.classList.remove('active'));
+function populateJobDropdowns() {
+  const jobs = STATE.jobs || [];
+  ['form-job-id', 'mail-job-id'].forEach((id) => {
+    const sel = document.getElementById(id);
+    if (!sel || sel.tagName !== 'SELECT') return;
+    const prev = sel.value;
+    const placeholder = id === 'form-job-id'
+      ? (jobs.length ? '— Select a tracked job —' : '— No tracked jobs yet —')
+      : '— No linked job (optional) —';
+    sel.innerHTML = `<option value="">${placeholder}</option>` + jobs.map(j =>
+      `<option value="${esc(j.id)}">${esc(j.company)} — ${esc(j.role)} [Tier ${esc(j.fit_tier || '?')}]</option>`
+    ).join('');
+    if (prev && jobs.some(j => j.id === prev)) sel.value = prev;
+    else if (id === 'form-job-id' && jobs.length === 1) sel.value = jobs[0].id;
+  });
+}
+
+function renderMailConfig(cfg) {
+  const badge = document.getElementById('mail-cfg-status');
+  if (!badge) return;
+  badge.textContent = cfg.configured ? `${(cfg.provider || '').toUpperCase()} CONNECTED` : 'NOT CONNECTED';
+  badge.className = `tag ${cfg.configured ? 'tag-lime' : 'tag-coral'}`;
+}
+
+function jumpToEmails(flt) {
+  switchView('mailbox');
+  const btn = document.querySelector(`#email-filter-tabs .subtab[data-efilter="${flt}"]`);
+  filterEmails(flt, btn);
+}
+
+function filterEmails(flt, btn) {
+  STATE.emailFilter = flt;
+  document.querySelectorAll('#email-filter-tabs .subtab').forEach(b => b.classList.remove('active'));
   if (btn) btn.classList.add('active');
-  renderJobs();
+  renderEmails();
 }
 
-function renderJobs() {
-  const allJobs = STATE.jobs || [];
-  const potentialJobs = allJobs.filter(j => POTENTIAL_STAGES.has(j.stage));
-  const appliedJobs = allJobs.filter(j => !POTENTIAL_STAGES.has(j.stage));
-  const interviewJobs = allJobs.filter(j => INTERVIEW_STAGES.has(j.stage));
-
-  document.getElementById('cnt-jobs-all').textContent = allJobs.length;
-  document.getElementById('cnt-jobs-potential').textContent = potentialJobs.length;
-  document.getElementById('cnt-jobs-applied').textContent = appliedJobs.length;
-  document.getElementById('cnt-jobs-interviews').textContent = interviewJobs.length;
-
-  const visible = STATE.jobFilter === 'potential'
-    ? potentialJobs
-    : STATE.jobFilter === 'applied'
-      ? appliedJobs
-      : STATE.jobFilter === 'interviews'
-        ? interviewJobs
-        : allJobs;
-
-  const tbody = document.getElementById('jobs-tbody');
-  if (!visible.length) {
-    tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state">No jobs in this bucket yet. Add a custom job above or adjust filter tabs.</div></td></tr>';
-    return;
-  }
-  tbody.innerHTML = visible.map(j => {
-    const ghostCls = j.ghost_risk === 'HIGH' ? 'tag-coral' : (j.ghost_risk === 'LOW' ? 'tag-lime' : 'tag-yellow');
-    const stageOpts = STAGES.map(s => `<option value="${s}" ${j.stage === s ? 'selected' : ''}>${s}</option>`).join('');
-    return `
-      <tr>
-        <td>
-          <strong>${esc(j.company)}</strong> — ${esc(j.role)}
-          <div class="mono" style="margin-top:4px;font-size:0.74rem;">ID: ${esc(j.id)} ${j.url ? `| <a href="${esc(safeUrl(j.url))}" target="_blank" rel="noopener noreferrer">Posting &nearr;</a>` : ''}</div>
-        </td>
-        <td>
-          <div><span class="tag tag-black">${esc(j.priority_tier)}</span></div>
-          <div style="margin-top:4px;"><span class="tag ${ghostCls}">GHOST: ${esc(j.ghost_risk)}</span></div>
-        </td>
-        <td><select onchange="updateJobStage('${esc(j.id)}', this.value)">${stageOpts}</select></td>
-        <td class="mono"><div>${esc(j.ats_type || 'auto')}</div><div>${esc(j.salary_band || '-')}</div></td>
-        <td>
-          <div class="btn-row">
-            <button class="btn btn-sm btn-yellow" onclick="inspectJob('${esc(j.id)}')">Inspect App</button>
-            <button class="btn btn-sm btn-blue" onclick="planFormForJob('${esc(j.id)}')">Form Plan</button>
-          </div>
-        </td>
-      </tr>
-    `;
-  }).join('');
-}
-
-async function updateJobStage(id, stage) {
+async function queueEmail() {
   try {
-    await api(`/api/jobs/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ stage }) });
-    toast(`Updated ${id} -> ${stage}`);
+    const res = await api('/api/emails/queue', {
+      method: 'POST',
+      body: JSON.stringify({
+        recipient_email: document.getElementById('mail-to').value.trim(),
+        recipient_name: document.getElementById('mail-name').value.trim(),
+        subject: document.getElementById('mail-subject').value.trim(),
+        body: document.getElementById('mail-body').value.trim(),
+        job_id: document.getElementById('mail-job-id').value.trim(),
+      }),
+    });
+    setInlineResult('mail-action-result', 'ok', `Queued Draft #${res.email_id} (MX: <strong>${esc(res.mx.gateway)}</strong>). Review &amp; click <strong>Approve</strong> below before sending.`);
+    refreshAll();
+  } catch (e) { setInlineResult('mail-action-result', 'err', esc(e.message)); }
+}
+
+async function approveEmail(id) {
+  try {
+    await api(`/api/emails/${id}/approve`, { method: 'POST', body: '{}' });
+    toast(`Approved Email #${id}.`);
     refreshAll();
   } catch (e) { toast(e.message); }
 }
 
-async function inspectJob(id) {
+async function markEmailSent(id) {
   try {
-    const res = await api(`/api/jobs/${encodeURIComponent(id)}/artifacts`);
-    const card = document.getElementById('job-inspector-card');
-    card.style.display = 'block';
-    document.getElementById('inspector-title').textContent = `Custom Application // ${res.job.company} — ${res.job.role}`;
-    const dlHtml = (res.downloads || [])
-      .map(d => `<a class="btn btn-sm btn-lime" href="${esc(d.url)}" target="_blank">Download ${esc(d.name)}</a>`)
-      .join('');
-    document.getElementById('inspector-downloads').innerHTML = `
-      <button class="btn btn-sm btn-blue" onclick="exportJobDocs('${esc(id)}')">Compile ATS PDF &amp; DOCX</button>
-      ${dlHtml}
-    `;
-
-    let html = '';
-    if (res.resume_audit) {
-      const sc = res.resume_audit.total_score;
-      const missing = (res.resume_audit.breakdown && res.resume_audit.breakdown.jd_keywords_25 && res.resume_audit.breakdown.jd_keywords_25.missing) || [];
-      html += `
-        <div class="banner ${sc >= 85 ? 'ok' : 'warn'}">
-          <span>EMPIRICAL RESUME SCORE: ${sc}/100 (${res.resume_audit.ready_to_ship ? 'READY TO SHIP' : 'NEEDS POLISH <85'})</span>
-        </div>
-      `;
-      if (missing.length) {
-        html += `<div style="margin-bottom:10px;" class="mono"><strong>MISSING JD KEYWORDS TO WEAVE IN (IF TRUTHFUL):</strong> ${missing.slice(0, 10).map(k => `<span class="tag tag-yellow">${esc(k)}</span>`).join(' ')}</div>`;
-      }
-      if ((res.resume_audit.priority_fixes || []).length) {
-        html += `<div style="border:2px solid #111;background:#FFFDF0;padding:10px;margin-bottom:12px;" class="mono"><strong>TOP FIXES:</strong><br/>${res.resume_audit.priority_fixes.slice(0, 5).map((f, i) => `${i + 1}. ${esc(f)}`).join('<br/>')}</div>`;
-      }
-    }
-
-    const resText = (res.artifacts && res.artifacts['resume.md']) || '';
-    html += `
-      <div style="margin-bottom:16px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-          <span class="tag tag-black">LIVE RESUME EDITOR (resume.md)</span>
-          <div class="btn-row">
-            <button class="btn btn-sm btn-lime" onclick="saveAndScoreJobResume('${esc(id)}')">Save, Auto-Fix &amp; Re-Score</button>
-            <button class="btn btn-sm btn-blue" onclick="exportJobDocs('${esc(id)}')">Compile PDF &amp; DOCX</button>
-          </div>
-        </div>
-        <textarea id="live-resume-editor" style="min-height:240px;">${esc(resText)}</textarea>
-      </div>
-    `;
-
-    const otherEntries = Object.entries(res.artifacts || {}).filter(([k]) => k !== 'resume.md');
-    if (otherEntries.length) {
-      html += otherEntries.map(([fname, text]) => `
-        <div style="margin-bottom:14px;">
-          <div style="margin-bottom:6px;"><span class="tag tag-black">${esc(fname)}</span></div>
-          <pre class="code-block">${esc(text)}</pre>
-        </div>
-      `).join('');
-    }
-    document.getElementById('inspector-body').innerHTML = html;
-    card.scrollIntoView({ behavior: 'smooth' });
+    await api(`/api/emails/${id}/mark-sent`, { method: 'POST', body: '{}' });
+    refreshAll();
   } catch (e) { toast(e.message); }
 }
 
-async function saveAndScoreJobResume(id) {
-  const ed = document.getElementById('live-resume-editor');
+async function sendApprovedNow(dry_run) {
   try {
-    const res = await api(`/api/jobs/${encodeURIComponent(id)}/resume`, {
-      method: 'POST',
-      body: JSON.stringify({ content: ed ? ed.value : undefined, autofix: true }),
-    });
-    toast(`Resume saved & scored: ${res.audit.total_score}/100!`);
-    inspectJob(id);
-  } catch (e) { toast(e.message); }
+    const res = await api('/api/emails/send', { method: 'POST', body: JSON.stringify({ dry_run }) });
+    setInlineResult('mail-action-result', 'ok', esc(res.message || `${dry_run ? 'DRY-RUN' : 'SENT'}: ${(res.sent || []).length} email(s).`));
+    refreshAll();
+  } catch (e) { setInlineResult('mail-action-result', 'err', esc(e.message)); }
 }
 
-async function exportJobDocs(id) {
-  toast('Compiling ATS single-column PDF & DOCX...');
+async function scanInboxNow() {
+  setInlineResult('mail-action-result', 'warn', 'Scanning connected mailbox...');
   try {
-    const res = await api(`/api/jobs/${encodeURIComponent(id)}/export`, { method: 'POST', body: '{}' });
-    toast(`Compiled ${(res.exported || []).length} ATS file(s)!`);
-    inspectJob(id);
+    const res = await api('/api/emails/scan-inbox', { method: 'POST', body: JSON.stringify({ days: 14 }) });
+    setInlineResult('mail-action-result', res.status === 'not_configured' ? 'warn' : 'ok', esc(res.message || `Scanned inbox: ${(res.new_replies || []).length} job reply(s) matched.`));
+    refreshAll();
+  } catch (e) { setInlineResult('mail-action-result', 'err', esc(e.message)); }
+}
+
+async function runFollowupCheck() {
+  try {
+    const res = await api('/api/automation/run-now', { method: 'POST', body: '{}' });
+    const fup = (res.followups && res.followups.queued_followups) || [];
+    setInlineResult('mail-action-result', 'ok', `Drafted ${fup.length} contextual follow-up(s) into Drafts Pending Approval.`);
+    refreshAll();
   } catch (e) { toast(e.message); }
 }
 
@@ -1192,377 +1462,177 @@ async function findHiringManagerEmail() {
     });
     const mx = res.mx || {};
     document.getElementById('ef-output').innerHTML = `
-      <div class="mono" style="margin-bottom:6px;"><strong>MX GATEWAY:</strong> <span class="tag ${mx.valid_mx ? 'tag-lime' : 'tag-coral'}">${esc(mx.gateway)}</span> — ${esc(mx.deliverability_advice)}</div>
+      <div class="mono" style="margin-bottom:6px;"><strong>MX:</strong> <span class="tag ${mx.valid_mx ? 'tag-lime' : 'tag-coral'}">${esc(mx.gateway)}</span></div>
+      <div class="mono" style="font-size:0.72rem;color:#B00020;margin-bottom:6px;">${esc(res.warning || '')}</div>
       <div class="btn-row">
-        ${(res.permutations || []).map(p => `<button type="button" class="btn btn-sm btn-yellow" onclick="document.getElementById('mail-to').value='${esc(p.email)}';toast('Selected ${esc(p.email)}');">${esc(p.email)}</button>`).join('')}
+        ${(res.permutations || []).map(p => `<button type="button" class="btn btn-sm btn-yellow" onclick="document.getElementById('mail-to').value='${esc(p.email)}'">${esc(p.email)}</button>`).join('')}
       </div>
     `;
   } catch (e) { toast(e.message); }
 }
 
-async function runFollowupCheck() {
-  toast('Checking inbox & due Day 3 / Day 7 follow-ups...');
-  try {
-    const res = await api('/api/automation/run-now', { method: 'POST', body: '{}' });
-    const fup = (res.followups && res.followups.queued_followups) || [];
-    toast(`Check complete! Drafted ${fup.length} due follow-up(s) into Outbox Pending.`);
-    refreshAll();
-  } catch (e) { toast(e.message); }
-}
-
-function renderNextStepBar() {
-  const bar = document.getElementById('next-step-bar');
-  if (!bar) return;
-  const onb = STATE.onboarding || {};
-  const mailCfg = STATE.mailCfg || {};
-  const pendingFacts = (STATE.facts || []).filter(f => f.consent_status === 'pending_review').length;
-  const jobs = STATE.jobs || [];
-  const forms = STATE.forms || [];
-
-  let label = 'YOUR NEXT STEP';
-  let text = '';
-  let btnLabel = '';
-  let btnAction = '';
-
-  if (!onb.has_resume && (STATE.facts || []).length === 0) {
-    label = 'STEP 1 OF 4 // START HERE';
-    text = 'Upload your resume so Employmaxing can auto-fill your profile, preferences, and application forms.';
-    btnLabel = 'Go to Step 1: Upload Resume →';
-    btnAction = "switchView('onboarding');goWizardStep(1);";
-  } else if (pendingFacts > 0) {
-    label = 'STEP 2 OF 4 // APPROVE YOUR INFO';
-    text = `${pendingFacts} extracted fact(s) are waiting for your OK before they can be used in resumes or forms.`;
-    btnLabel = `Review & Approve (${pendingFacts}) →`;
-    btnAction = "jumpToFacts('pending_review');";
-  } else if (!mailCfg.configured) {
-    label = 'STEP 3 OF 4 // CONNECT MAIL';
-    text = 'Connect ONE mail provider so Employmaxing can track recruiter replies and send approved outreach. Thunderbird is fastest!';
-    btnLabel = 'Connect Mail Provider →';
-    btnAction = "switchView('onboarding');goWizardStep(3);";
-  } else if (jobs.length === 0) {
-    label = 'STEP 4 OF 4 // ADD FIRST TARGET JOB';
-    text = 'Paste any Greenhouse, Lever, Ashby, or company job URL to score it, tailor your resume, and generate 1-click autofill.';
-    btnLabel = 'Add a Target Job →';
-    btnAction = "switchView('jobs');";
-  } else if (forms.length === 0) {
-    label = 'READY TO APPLY';
-    text = `You have ${jobs.length} tracked job(s). Build a 1-click Autofill Plan to fill forms in Firefox, Chrome, Edge, or Safari.`;
-    btnLabel = 'Build Autofill Plan →';
-    btnAction = "switchView('forms');";
-  } else {
-    label = 'ALL SYSTEMS READY';
-    text = `${jobs.length} tracked job(s) · ${forms.length} autofill plan(s) ready · ${mailCfg.provider ? mailCfg.provider.toUpperCase() + ' connected' : 'Mail ready'}.`;
-    btnLabel = 'Open Autofill Forms →';
-    btnAction = "switchView('forms');";
-  }
-
-  bar.innerHTML = `
-    <div>
-      <div class="ns-label">${label}</div>
-      <div class="ns-text">${text}</div>
-    </div>
-    <button type="button" class="btn btn-sm btn-lime" onclick="${btnAction}">${btnLabel}</button>
-  `;
-}
-
-function populateJobDropdowns() {
-  const jobs = STATE.jobs || [];
-  ['form-job-id', 'mail-job-id'].forEach((id) => {
-    const sel = document.getElementById(id);
-    if (!sel || sel.tagName !== 'SELECT') return;
-    const prev = sel.value;
-    const placeholder = id === 'form-job-id'
-      ? (jobs.length ? '— Select a tracked job —' : '— No tracked jobs yet (add one in 04 // Jobs & Apps) —')
-      : '— No linked job (optional) —';
-    sel.innerHTML = `<option value="">${placeholder}</option>` + jobs.map(j =>
-      `<option value="${esc(j.id)}">${esc(j.company)} — ${esc(j.role)} (${esc(j.stage)})</option>`
-    ).join('');
-    if (prev && jobs.some(j => j.id === prev)) sel.value = prev;
-    else if (id === 'form-job-id' && jobs.length === 1) sel.value = jobs[0].id;
+function renderEmails() {
+  const rows = STATE.emails.filter(e => {
+    if (STATE.emailFilter === 'all') return true;
+    if (STATE.emailFilter === 'pending_approval') return ['pending_approval', 'needs_review'].includes(e.status);
+    return e.direction === STATE.emailFilter;
   });
+  const tbody = document.getElementById('emails-tbody');
+  if (!tbody) return;
+  tbody.innerHTML = rows.length ? rows.map(e => `
+    <tr>
+      <td class="mono">#${e.id}<div><span class="tag">${esc(e.direction)}</span></div></td>
+      <td>
+        <strong>${esc(e.direction === 'inbound_reply' ? e.sender_email : e.recipient_email)}</strong>
+        <div>${esc(e.subject)}</div>
+        <div class="mono" style="font-size:0.72rem;">${esc(e.sent_or_received_at)}</div>
+      </td>
+      <td class="mono">
+        <span class="tag tag-blue">${esc(e.classification)}</span>
+        ${e.classification_confidence ? `<div>Conf: ${esc(e.classification_confidence)}</div>` : ''}
+      </td>
+      <td>
+        <div class="mono" style="max-width:340px;white-space:pre-wrap;font-size:0.76rem;">${esc((e.body || '').slice(0, 260))}</div>
+        ${(e.facts_used || []).length ? `<div style="margin-top:4px;"><span class="tag tag-black">FACTS: #${e.facts_used.join(', #')}</span></div>` : ''}
+      </td>
+      <td>
+        <span class="tag ${e.status === 'needs_review' ? 'tag-coral' : ''}">${esc(e.status)}</span>
+        ${['pending_approval', 'needs_review'].includes(e.status) ? `<div style="margin-top:6px;"><button class="btn btn-sm btn-lime" onclick="approveEmail(${e.id})">Approve</button></div>` : ''}
+        ${e.status === 'opened_in_thunderbird' ? `<div style="margin-top:6px;"><button class="btn btn-sm btn-lime" onclick="markEmailSent(${e.id})">Mark Sent</button></div>` : ''}
+      </td>
+    </tr>
+  `).join('') : '<tr><td colspan="5"><div class="empty-state">No emails in this view.</div></td></tr>';
 }
+
+/* ==================== VERIFIED ATS FORM PREPARATION ==================== */
 
 async function launchCDPBrowser() {
-  setInlineResult('form-action-result', 'warn', 'Checking for Chrome / Chromium / Brave / Edge on port 9222...');
-  toast('Checking for Chrome CDP browser...');
+  setInlineResult('form-action-result', 'warn', 'Checking isolated loopback Chrome CDP session...');
   try {
     const res = await api('/api/forms/launch-browser', { method: 'POST', body: '{}' });
-    if (res.ready) {
-      setInlineResult('form-action-result', 'ok', `<strong>Chrome CDP Window READY!</strong> (${esc(res.browser || 'Connected on port 9222')}). Click <strong>Run Chrome CDP Auto-Fill</strong> on any form plan below.`);
-      toast('Automated Chrome CDP window is READY!');
-    } else {
-      setInlineResult('form-action-result', 'warn', `<strong>Chrome CDP unavailable:</strong> ${esc(res.error || 'Could not launch Chrome')}<br/><strong>Good news:</strong> You do NOT need Chrome! Use the green <strong>⚡ DRAG TO BOOKMARKS: FILL FORM</strong> button on any form card below — it works in Firefox, Safari, Edge, and Chrome.`);
-      toast(res.error || 'Chrome not found — use Universal Bookmarklet!');
-    }
-  } catch (e) {
-    setInlineResult('form-action-result', 'err', `Launch error: ${esc(e.message)}`);
-    toast(e.message);
-  }
+    if (res.ready) setInlineResult('form-action-result', 'ok', `Isolated Chrome CDP session ready (${esc(res.browser || '127.0.0.1:9222')}).`);
+    else setInlineResult('form-action-result', 'warn', `${esc(res.error)}`);
+  } catch (e) { setInlineResult('form-action-result', 'err', esc(e.message)); }
 }
 
 async function planFormForJob(job_id) {
   try {
     await api('/api/forms/plan', { method: 'POST', body: JSON.stringify({ job_id }) });
-    toast(`Created autofill plan for ${job_id}`);
+    toast(`Built verified form plan for ${job_id}`);
     await refreshAll();
     switchView('forms');
   } catch (e) { toast(e.message); }
 }
 
-function renderMailConfig(cfg) {
-  const badge = document.getElementById('mail-cfg-status');
-  if (!badge) return;
-  badge.textContent = cfg.configured ? `${(cfg.provider || '').toUpperCase()} CONNECTED` : 'NOT CONNECTED';
-  badge.className = `tag ${cfg.configured ? 'tag-lime' : 'tag-coral'}`;
-}
-
-async function queueEmail() {
-  try {
-    const res = await api('/api/emails/queue', {
-      method: 'POST',
-      body: JSON.stringify({
-        recipient_email: document.getElementById('mail-to').value.trim(),
-        recipient_name: document.getElementById('mail-name').value.trim(),
-        subject: document.getElementById('mail-subject').value.trim(),
-        body: document.getElementById('mail-body').value.trim(),
-        job_id: document.getElementById('mail-job-id').value.trim(),
-      }),
-    });
-    setInlineResult('mail-action-result', 'ok', `Queued Email #${res.email_id} (Score: <strong>${res.mail_score}/100</strong> | MX: <strong>${esc(res.mx.gateway)}</strong>). Click <strong>Approve</strong> in the table below, then click <strong>Send Approved Mail</strong>.`);
-    toast(`Queued #${res.email_id} — Score ${res.mail_score}/100 | MX: ${res.mx.gateway}`);
-    refreshAll();
-  } catch (e) {
-    setInlineResult('mail-action-result', 'err', `Queue error: ${esc(e.message)}`);
-    toast(e.message);
-  }
-}
-
-async function approveEmail(id) {
-  try {
-    await api(`/api/emails/${id}/approve`, { method: 'POST', body: '{}' });
-    toast(`Email #${id} approved for sending.`);
-    refreshAll();
-  } catch (e) { toast(e.message); }
-}
-
-async function sendApprovedNow(dry_run) {
-  setInlineResult('mail-action-result', 'warn', dry_run ? 'Running dry-run on approved emails...' : 'Sending approved emails via your connected provider...');
-  try {
-    const res = await api('/api/emails/send', { method: 'POST', body: JSON.stringify({ dry_run }) });
-    const msg = res.message || `${dry_run ? 'DRY-RUN' : 'SENT'}: ${(res.sent || []).length} email(s).`;
-    setInlineResult('mail-action-result', (res.errors && res.errors.length) ? 'err' : 'ok', esc(msg));
-    toast(msg);
-    refreshAll();
-  } catch (e) {
-    setInlineResult('mail-action-result', 'err', `Send error: ${esc(e.message)}`);
-    toast(e.message);
-  }
-}
-
-async function scanInboxNow() {
-  setInlineResult('mail-action-result', 'warn', 'Scanning connected mailbox for recruiter & interview replies...');
-  toast('Scanning connected mailbox for recruiter & interview replies...');
-  try {
-    const res = await api('/api/emails/scan-inbox', { method: 'POST', body: JSON.stringify({ days: 14 }) });
-    const msg = res.message || `Inbox scanned: ${(res.new_replies || []).length} job message(s) found.`;
-    setInlineResult('mail-action-result', res.status === 'not_configured' ? 'warn' : 'ok', esc(msg));
-    toast(msg);
-    refreshAll();
-  } catch (e) {
-    setInlineResult('mail-action-result', 'err', `Inbox scan error: ${esc(e.message)}`);
-    toast(e.message);
-  }
-}
-
-function filterEmails(flt, btn) {
-  STATE.emailFilter = flt;
-  document.querySelectorAll('#email-filter-tabs .subtab').forEach(b => b.classList.remove('active'));
-  if (btn) btn.classList.add('active');
-  renderEmails();
-}
-
-function renderEmails() {
-  const rows = STATE.emails.filter(e => {
-    if (STATE.emailFilter === 'all') return true;
-    if (STATE.emailFilter === 'pending_approval') return e.status === 'pending_approval';
-    return e.direction === STATE.emailFilter;
-  });
-  const tbody = document.getElementById('emails-tbody');
-  if (!rows.length) {
-    tbody.innerHTML = '<tr><td colspan="5"><div class="empty-state">No emails in this view yet.</div></td></tr>';
-    return;
-  }
-  tbody.innerHTML = rows.map(e => {
-    const clsTag = ['interview_invite', 'recruiter_screen', 'offer'].includes(e.classification) ? 'tag-lime' : (e.classification === 'rejection' ? 'tag-coral' : 'tag-blue');
-    const dirTag = e.direction === 'inbound_reply' ? 'tag-violet' : (e.status === 'sent' ? 'tag-lime' : 'tag-yellow');
-    return `
-      <tr>
-        <td class="mono">#${e.id}<div style="margin-top:4px;"><span class="tag ${dirTag}">${esc(e.direction)}</span></div></td>
-        <td>
-          <strong>${esc(e.direction === 'inbound_reply' ? e.sender_email : e.recipient_email)}</strong>
-          <div>${esc(e.subject)}</div>
-          <div class="mono" style="font-size:0.72rem;color:#555;">${esc(e.sent_or_received_at)}</div>
-        </td>
-        <td class="mono">
-          <span class="tag ${clsTag}">${esc(e.classification)}</span>
-          ${e.mail_score != null ? `<div style="margin-top:4px;">SCORE: <strong>${e.mail_score}/100</strong></div>` : ''}
-          ${e.mx_gateway ? `<div>MX: ${esc(e.mx_gateway)}</div>` : ''}
-        </td>
-        <td>
-          <div class="mono" style="max-width:340px;white-space:pre-wrap;font-size:0.76rem;">${esc((e.body || '').slice(0, 260))}</div>
-          ${(e.facts_used || []).length ? `<div style="margin-top:6px;"><span class="tag tag-black">FACTS USED: #${e.facts_used.join(', #')}</span></div>` : ''}
-        </td>
-        <td>
-          <span class="tag">${esc(e.status)}</span>
-          ${e.status === 'pending_approval' ? `<div style="margin-top:6px;"><button class="btn btn-sm btn-lime" onclick="approveEmail(${e.id})">Approve</button></div>` : ''}
-          ${e.status === 'opened_in_thunderbird' ? `<div style="margin-top:6px;"><button class="btn btn-sm btn-lime" onclick="markEmailSent(${e.id})">Mark Sent</button></div>` : ''}
-        </td>
-      </tr>
-    `;
-  }).join('');
-}
-
 async function createFormPlan() {
   const job_id = document.getElementById('form-job-id').value.trim();
   const form_url = document.getElementById('form-url').value.trim();
-  if (!job_id) {
-    setInlineResult('form-action-result', 'warn', 'Pick a tracked job from the dropdown first (or add one in <strong>04 // Jobs &amp; Apps</strong>).');
-    return toast('Select a tracked job first.');
-  }
+  if (!job_id) return toast('Select a tracked job first.');
   try {
     const res = await api('/api/forms/plan', { method: 'POST', body: JSON.stringify({ job_id, form_url }) });
-    setInlineResult('form-action-result', 'ok', `Built Autofill Plan <strong>#${res.id}</strong> (${(res.field_plan || []).length} approved fields). Drag the green <strong>⚡ FILL FORM</strong> button below to your bookmarks bar, open the job page, and click it!`);
-    toast('Autofill plan ready!');
+    setInlineResult('form-action-result', 'ok', `Built Verified Form Plan <strong>#${res.id}</strong> (${(res.field_plan || []).length} approved fields). Final Submit always stays manual.`);
     refreshAll();
-  } catch (e) {
-    setInlineResult('form-action-result', 'err', `Could not build form plan: ${esc(e.message)}`);
-    toast(e.message);
-  }
+  } catch (e) { setInlineResult('form-action-result', 'err', esc(e.message)); }
 }
 
 function copyFormScript(id) {
   const fm = (STATE.forms || []).find(f => f.id === id);
-  if (!fm || !fm.autofill_script) return toast('No autofill script available for this plan.');
+  if (!fm || !fm.autofill_script) return;
   copyText(fm.autofill_script);
-  STATE.formResults[id] = {
-    kind: 'ok',
-    html: '<strong>Autofill Script Copied!</strong> Open the job application page &rarr; press <code>F12</code> (Console tab) &rarr; paste &amp; press <code>Enter</code>. All fields fill immediately!',
-  };
+  STATE.formResults[id] = { kind: 'ok', html: '<strong>Verified Autofill Script Copied!</strong> Paste into DevTools Console on the application page.' };
   renderForms();
 }
 
 async function executeFormCDP(id) {
-  STATE.formResults[id] = { kind: 'warn', html: `Running Chrome CDP auto-fill for Form #${id}...` };
+  STATE.formResults[id] = { kind: 'warn', html: `Running confidence-scored CDP fill & read-back verification for Form #${id}...` };
   renderForms();
   try {
     const res = await api(`/api/forms/${id}/execute`, { method: 'POST', body: '{}' });
     if (res.status === 'filled_pending_submit') {
-      const filled = (res.filled_fields || []).length;
-      const missed = (res.missed_fields || []).length;
       STATE.formResults[id] = {
         kind: 'ok',
-        html: `<strong>Chrome CDP Filled ${filled} field(s)</strong>${missed ? ` (${missed} manual/missed)` : ''}! Review the screenshot below &amp; your Chrome tab before clicking Submit.`,
+        html: `<strong>Read-Back Verified ${(res.filled_fields || []).length} field(s)</strong> · ${(res.missed_fields || []).length} flagged for manual review. Inspect your browser tab &amp; click Submit manually when ready.`,
       };
     } else {
-      STATE.formResults[id] = {
-        kind: 'warn',
-        html: `<strong>Chrome CDP unavailable:</strong> ${esc(res.message || res.status)}<br/><strong>Use Step 2 above instead:</strong> Drag the green <strong>⚡ FILL FORM</strong> bookmarklet to your bookmarks bar (or click <strong>Copy Console Script</strong>) — works in Firefox, Safari, Edge &amp; Chrome!`,
-      };
+      STATE.formResults[id] = { kind: 'warn', html: esc(res.message || res.status) };
     }
-    toast(res.message || res.note || `Form #${id}: ${res.status}`);
     await refreshAll();
   } catch (e) {
-    STATE.formResults[id] = { kind: 'err', html: `<strong>CDP Error:</strong> ${esc(e.message)}` };
+    STATE.formResults[id] = { kind: 'err', html: esc(e.message) };
     renderForms();
-    toast(e.message);
   }
 }
 
 function renderForms() {
   const cdpBanner = document.getElementById('form-cdp-status');
   if (cdpBanner) {
-    if (STATE.browserCdpAvailable) {
-      cdpBanner.innerHTML = `<div class="banner ok"><span><strong>2 AUTOFILL MODES READY:</strong> (1) Universal Bookmarklet (works in Firefox/Chrome/Edge/Safari) AND (2) Chrome CDP Auto-Fill (${esc(STATE.detectedBrowser)}).</span></div>`;
-    } else {
-      cdpBanner.innerHTML = `<div class="banner warn"><span><strong>FIREFOX / UNIVERSAL MODE ACTIVE:</strong> No Chrome/Chromium binary detected for CDP — use the <strong>1-Click Universal Autofill Bookmarklet</strong> or <strong>Copy Console Script</strong> on each form card below (works in Firefox, Safari, Edge &amp; Chrome!).</span></div>`;
-    }
+    cdpBanner.innerHTML = STATE.browserCdpAvailable
+      ? `<div class="banner ok"><span><strong>2 VERIFIED AUTOFILL MODES:</strong> Universal Bookmarklet (Firefox/Chrome/Edge/Safari) + Isolated Chrome CDP (${esc(STATE.detectedBrowser)}). Ambiguous fields are never guessed.</span></div>`
+      : `<div class="banner warn"><span><strong>UNIVERSAL BOOKMARKLET ACTIVE:</strong> Drag the green button onto your Bookmarks Bar (or copy the Console Script) to fill forms safely in Firefox, Safari, Edge, or Chrome.</span></div>`;
   }
 
   const container = document.getElementById('forms-container');
   if (!STATE.forms.length) {
-    container.innerHTML = '<div class="card"><div class="empty-state">No autofill plans created yet. Pick a tracked job above (or add one in <strong>04 // Jobs &amp; Apps</strong>) and click <strong>Build Autofill Plan</strong>.</div></div>';
+    container.innerHTML = '<div class="card"><div class="empty-state">No form plans yet. Pick a tracked job above and click Build Verified Form Plan.</div></div>';
     return;
   }
+
   container.innerHTML = STATE.forms.map(fm => {
     const openUrl = safeUrl(fm.form_url);
     const resBox = STATE.formResults[fm.id];
+    const vReport = fm.verification_report || [];
     return `
-    <div class="card">
-      <div class="card-header">
-        <div>
-          <h2 class="card-title">Form #${fm.id} // ${esc(fm.job_id)} <span class="tag tag-blue">${esc(fm.ats_type)}</span></h2>
-          <div class="mono" style="margin-top:4px;font-size:0.76rem;">
-            ${openUrl ? `<a href="${esc(openUrl)}" target="_blank" rel="noopener noreferrer">${esc(openUrl)} &nearr;</a>` : '<em>No application URL saved</em>'}
-            | STATUS: <strong>${esc(fm.status)}</strong>
-            | FACTS USED: #${(fm.facts_used || []).join(', #') || 'none'}
+      <div class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Form #${fm.id} // ${esc(fm.job_id)} <span class="tag tag-blue">${esc(fm.ats_type)}</span></h2>
+            <div class="mono" style="font-size:0.75rem;margin-top:4px;">
+              ${openUrl ? `<a href="${esc(openUrl)}" target="_blank" rel="noopener noreferrer">${esc(openUrl)} &nearr;</a>` : ''}
+              | STATUS: <strong>${esc(fm.status)}</strong> | FACTS USED: #${(fm.facts_used || []).join(', #') || 'none'}
+            </div>
+          </div>
+          <button class="btn btn-sm btn-yellow" onclick="markSubmittedModal('${esc(fm.job_id)}')">Confirm Manual Submission</button>
+        </div>
+
+        <div style="border:2px solid #111;background:#FFFDF0;padding:12px;margin-bottom:12px;">
+          <div class="btn-row">
+            ${openUrl ? `<a class="btn btn-sm btn-yellow" href="${esc(openUrl)}" target="_blank" rel="noopener noreferrer">1. Open Application Page &nearr;</a>` : ''}
+            ${fm.autofill_bookmarklet ? `<a class="bookmarklet-pill" href="${esc(fm.autofill_bookmarklet)}" onclick="event.preventDefault();toast('Drag onto your Bookmarks Bar, then click it on the job application page!');">&#9889; 2. Drag to Bookmarks: Verified Fill #${fm.id}</a>` : ''}
+            <button type="button" class="btn btn-sm btn-blue" onclick="copyFormScript(${fm.id})">Copy Console Script</button>
+            <button type="button" class="btn btn-sm btn-black" onclick="executeFormCDP(${fm.id})">Run Chrome CDP + Verify</button>
           </div>
         </div>
-      </div>
 
-      <div style="border:2px solid #111;background:#FFFDF0;padding:12px 14px;margin-bottom:14px;">
-        <div class="mono" style="font-weight:900;margin-bottom:8px;text-transform:uppercase;">How to Autofill This Form (Works in Firefox, Chrome, Edge &amp; Safari):</div>
-        <div class="btn-row">
-          ${openUrl ? `<a class="btn btn-sm btn-yellow" href="${esc(openUrl)}" target="_blank" rel="noopener noreferrer">1. Open Application Page &nearr;</a>` : ''}
-          ${fm.autofill_bookmarklet ? `<a class="bookmarklet-pill" href="${esc(fm.autofill_bookmarklet)}" onclick="event.preventDefault();toast('Drag this green button onto your Bookmarks Bar, then click it on the job application page!');" title="Drag onto your browser Bookmarks Bar">&#9889; 2. Drag to Bookmarks: Fill #${fm.id}</a>` : ''}
-          <button type="button" class="btn btn-sm btn-blue" onclick="copyFormScript(${fm.id})">Or Copy Console Autofill Script</button>
-          <button type="button" class="btn btn-sm btn-black" onclick="executeFormCDP(${fm.id})">${STATE.browserCdpAvailable ? '3. Run Chrome CDP Auto-Fill' : 'Try Chrome CDP (Chrome Only)'}</button>
+        ${resBox ? `<div class="inline-result ${resBox.kind}">${resBox.html}</div>` : ''}
+        ${(fm.knockout_warnings || []).map(w => `<div class="inline-result warn">${esc(w)}</div>`).join('')}
+
+        ${vReport.length ? `
+          <div style="border:2px solid #111;padding:10px;margin-bottom:12px;background:#FFFDF8;" class="mono">
+            <strong>POST-FILL VERIFICATION REPORT:</strong>
+            ${vReport.map(vr => `<div>[${esc((vr.status || '').toUpperCase())}] <strong>${esc(vr.field)}</strong> ${vr.matched_label ? `(&rarr; "${esc(vr.matched_label)}")` : ''} ${vr.reason ? `— ${esc(vr.reason)}` : ''}</div>`).join('')}
+          </div>
+        ` : ''}
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Field</th><th>Approved Answer</th><th>Provenance</th><th>Quick Copy</th></tr></thead>
+            <tbody>
+              ${(fm.field_plan || []).length ? (fm.field_plan || []).map(fld => `
+                <tr>
+                  <td><strong>${esc(fld.field)}</strong></td>
+                  <td class="mono">${esc(fld.value)}</td>
+                  <td class="mono">${esc(fld.type)} ${fld.fact_id ? `<span class="tag tag-lime">FACT #${fld.fact_id}</span>` : ''}</td>
+                  <td><button type="button" class="btn btn-sm btn-lime" onclick="copyText(${JSON.stringify(String(fld.value || ''))})">Copy</button></td>
+                </tr>
+              `).join('') : '<tr><td colspan="4"><div class="empty-state">No approved `form_fill` facts yet.</div></td></tr>'}
+            </tbody>
+          </table>
         </div>
-        <div class="mono" style="font-size:0.72rem;color:#444;margin-top:8px;">
-          Tip: Drag the dashed green button to your browser Bookmarks Bar once, open the job form, and click the bookmark to fill all fields instantly! Or click <strong>Copy</strong> next to any field below.
-        </div>
+        ${(fm.files_attached || []).length ? `<div style="margin-top:10px;" class="mono"><strong>LABEL-MAPPED FILES:</strong> ${fm.files_attached.map(f => `<span class="tag tag-yellow">${esc(f.label)}: ${esc(f.path)}</span> <button type="button" class="btn btn-sm" onclick="copyText(${JSON.stringify(f.path)})">Copy Path</button>`).join(' ')}</div>` : ''}
+        ${fm.screenshot_path ? `<img class="screenshot-preview" src="/api/files/screenshots/${esc(fm.screenshot_path.split('/').pop())}" alt="Pre-Submit Verification Screenshot" />` : ''}
       </div>
-
-      ${resBox ? `<div class="inline-result ${resBox.kind}">${resBox.html}</div>` : ''}
-      ${(fm.knockout_warnings || []).map(w => `<div class="banner danger"><span>${esc(w)}</span></div>`).join('')}
-
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Field</th><th>Planned Answer</th><th>Source</th><th>Quick Copy</th></tr></thead>
-          <tbody>
-            ${(fm.field_plan || []).length ? (fm.field_plan || []).map(fld => `
-              <tr>
-                <td><strong>${esc(fld.field)}</strong></td>
-                <td class="mono">${esc(fld.value)}</td>
-                <td class="mono">${esc(fld.type)} ${fld.fact_id ? `<span class="tag tag-lime">FACT #${fld.fact_id}</span>` : ''}</td>
-                <td><button type="button" class="btn btn-sm btn-lime" onclick="copyText(${JSON.stringify(String(fld.value || ''))})">Copy</button></td>
-              </tr>
-            `).join('') : '<tr><td colspan="4"><div class="empty-state">No approved profile facts found yet. Complete <strong>00 // Get Started</strong> or approve facts in <strong>02 // Info &amp; Consent</strong>, then rebuild this plan.</div></td></tr>'}
-          </tbody>
-        </table>
-      </div>
-      ${(fm.files_attached || []).length ? `<div style="margin-top:12px;" class="mono"><strong>FILES TO ATTACH:</strong> ${fm.files_attached.map(f => `<span class="tag tag-yellow">${esc(f.label)}: ${esc(f.path)}</span> <button type="button" class="btn btn-sm" onclick="copyText(${JSON.stringify(f.path)})">Copy Path</button>`).join(' ')}</div>` : ''}
-      ${fm.screenshot_path ? `<img class="screenshot-preview" src="/api/files/screenshots/${esc(fm.screenshot_path.split('/').pop())}" alt="Form Review Screenshot" />` : ''}
-    </div>
-  `;
+    `;
   }).join('');
 }
 
 refreshAll();
-
-// Live-detect Thunderbird Auto-Send Bridge coming ONLINE while user is on Step 3 of Setup
-setInterval(async () => {
-  const onStep3 = document.getElementById('view-onboarding')?.classList.contains('active')
-    && document.getElementById('wizard-step-3')?.classList.contains('active');
-  const onMail = document.getElementById('view-mailbox')?.classList.contains('active');
-  if (!onStep3 && !onMail) return;
-  try {
-    const mc = await api('/api/mail-config');
-    const prevOnline = !!(STATE.mailCfg && STATE.mailCfg.thunderbird && STATE.mailCfg.thunderbird.bridge && STATE.mailCfg.thunderbird.bridge.online);
-    const nowOnline = !!(mc.thunderbird && mc.thunderbird.bridge && mc.thunderbird.bridge.online);
-    if (nowOnline !== prevOnline) {
-      STATE.mailCfg = mc;
-      renderSingleProviderWidgets();
-      if (nowOnline) toast('Thunderbird Auto-Send Bridge is now ONLINE (100% hands-free)!');
-    }
-  } catch (_) {}
-}, 6000);

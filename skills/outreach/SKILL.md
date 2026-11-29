@@ -12,10 +12,10 @@ Turn discovered contacts and open roles into warm referrals and direct recruiter
 
 ## Quick Start
 
-- `/proficiently:outreach` - Generate outreach messages for the most recent job
-- `/proficiently:outreach last` - Use the most recently modified job folder
-- `/proficiently:outreach https://...` - Generate outreach for a specific job posting
-- `/proficiently:outreach "Jane Smith at Stripe"` - Craft targeted outreach to a specific person
+- `/employmaxing:outreach` - Generate outreach messages for the most recent job
+- `/employmaxing:outreach last` - Use the most recently modified job folder
+- `/employmaxing:outreach https://...` - Generate outreach for a specific job posting
+- `/employmaxing:outreach "Jane Smith at Stripe"` - Craft targeted outreach to a specific person
 
 ## File Structure
 

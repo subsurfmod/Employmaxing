@@ -1,0 +1,41 @@
+{
+  "jobs": [
+    {
+      "id": "ash-101",
+      "jobRequisitionId": "ASH-REQ-101",
+      "title": "Creative Technologist",
+      "department": "Design Engineering",
+      "team": "Interactive",
+      "location": "Bengaluru, India",
+      "secondaryLocations": [{ "location": "Chennai, India" }],
+      "isRemote": true,
+      "workplaceType": "Hybrid",
+      "isListed": true,
+      "employmentType": "FullTime",
+      "publishedAt": "2026-11-28T10:30:00Z",
+      "jobUrl": "https://jobs.ashbyhq.com/ExampleStudio/ash-101",
+      "applyUrl": "https://jobs.ashbyhq.com/ExampleStudio/ash-101/application",
+      "descriptionHtml": "<p>Build interactive prototypes with Figma, Python, and motion graphics.</p>",
+      "descriptionPlain": "Build interactive prototypes with Figma, Python, and motion graphics.",
+      "compensation": {
+        "summaryComponents": [
+          {
+            "compensationType": "Salary",
+            "minValue": 2800000,
+            "maxValue": 3800000,
+            "currencyCode": "INR",
+            "interval": "1 YEAR"
+          }
+        ]
+      }
+    },
+    {
+      "id": "ash-unlisted-999",
+      "title": "Confidential Internal Role",
+      "isListed": false,
+      "location": "Remote",
+      "workplaceType": "Remote",
+      "descriptionPlain": "Unlisted internal posting."
+    }
+  ]
+}

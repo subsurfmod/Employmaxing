@@ -1,6 +1,6 @@
 # Empirical Job-Hunting Conversion Science (v3.0 Reference)
 
-Every skill in Proficiently v3.0 is governed by empirical recruiting datasets, eye-tracking studies, outbound sales/recruiting benchmarks, and modern ATS engineering realities. **Auto-apply every rule below by default.**
+Every skill in Employmaxing v2.0 is governed by empirical recruiting datasets, eye-tracking studies, outbound sales/recruiting benchmarks, and modern ATS engineering realities. **Auto-apply every rule below by default.**
 
 ---
 

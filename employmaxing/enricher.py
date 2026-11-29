@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-enricher.py - Transparent Personal & Career Profile Builder.
+enricher.py - Transparent Personal & Career Profile Builder (Employmaxing V2).
 Extracts structured data from Resume/CV, LinkedIn, GitHub public API, and Personal Portfolio/Websites.
-EVERY discovered fact is logged to EmploymaxingStore with provenance + consent_status ('pending_review')
-so the user always knows and approves what information will be used in resumes, emails, and form fills.
+- Uses SSRF-safe external fetching (`safe_http_get`).
+- Preserves fact provenance, excerpts, and versioned consent (`pending_review` on new or changed values).
+- Reports OCR/layout warnings on scanned PDFs instead of silently treating empty extractions as valid.
 Licensed under GNU GPL v3.0.
 """
 
@@ -13,7 +14,6 @@ import re
 import sys
 from pathlib import Path
 
-import requests
 from bs4 import BeautifulSoup
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -22,17 +22,30 @@ for p in (str(BASE_DIR), str(SHARED_SCRIPTS)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+from employmaxing.security import safe_http_get
 from employmaxing.store import EmploymaxingStore
 from linkedin_audit import extract_roles_from_text, load_linkedin_data
 from optimizer import METRIC_REGEX, extract_jd_keywords
-from parse_resume import extract_metadata, extract_text
+from parse_resume import extract_document_structure, extract_metadata
 
-USER_AGENT = "Employmaxing-ProfileEnricher/1.0 (+https://github.com/subsurfmod/Employmaxing)"
+USER_AGENT = "Employmaxing-ProfileEnricher/2.0 (+https://github.com/subsurfmod/Employmaxing)"
 
 
 def ingest_resume(store: EmploymaxingStore, resume_path: Path, auto_approve_direct: bool = False) -> dict:
-    """Parse resume/CV and register every extracted identity, role, skill, and quantified achievement."""
-    text = extract_text(resume_path)
+    """Parse resume/CV and register extracted identity, roles, skills, and achievements with provenance."""
+    doc = extract_document_structure(resume_path)
+    text = doc["text"]
+    if not text:
+        return {
+            "facts_added": 0,
+            "metadata": {},
+            "roles_count": 0,
+            "achievements_count": 0,
+            "ocr_may_be_required": doc["ocr_may_be_required"],
+            "quality": doc["quality"],
+            "warnings": doc["warnings"] or [f"No extractable text found in {resume_path.name}."],
+        }
+
     meta = extract_metadata(text)
     roles = extract_roles_from_text(text)
     skills = extract_jd_keywords(text)
@@ -44,60 +57,94 @@ def ingest_resume(store: EmploymaxingStore, resume_path: Path, auto_approve_dire
         val = meta.get(key)
         if val:
             cat = "identity" if key == "name" else ("social_link" if key in {"linkedin", "github"} else "contact")
-            store.upsert_fact(cat, key, str(val), source=src, confidence=0.98, consent_status=status, planned_usage="resume,outreach_mail,form_fill")
+            store.upsert_fact(
+                cat, key, str(val), source=src, confidence=0.95,
+                consent_status=status, planned_usage="resume,outreach_mail,form_fill",
+                source_excerpt=str(val), user_verified=auto_approve_direct,
+            )
             count += 1
 
-    # Detect personal website / portfolio links beyond LinkedIn/GitHub
+    # Surface alternate emails/phones for candidate confirmation without overwriting primary
+    for idx, alt_email in enumerate((meta.get("all_emails") or [])[1:], start=2):
+        store.upsert_fact("contact", f"email_alt_{idx}", alt_email, source=src, confidence=0.8, consent_status="pending_review", planned_usage="form_fill")
+        count += 1
+    for idx, alt_phone in enumerate((meta.get("all_phones") or [])[1:], start=2):
+        store.upsert_fact("contact", f"phone_alt_{idx}", alt_phone, source=src, confidence=0.8, consent_status="pending_review", planned_usage="form_fill")
+        count += 1
+
     for url in re.findall(r'https?://[A-Za-z0-9\.\-_]+(?:/[^\s\)\],]*)?', text):
         ul = url.lower()
         if any(skip in ul for skip in ("linkedin.com", "github.com", "mailto:")):
             continue
-        store.upsert_fact("social_link", f"website:{ul.split('/')[2]}", url.rstrip(".,)"), source=src, source_url=url, confidence=0.9, consent_status=status, planned_usage="resume,form_fill")
+        host = ul.split("/")[2]
+        store.upsert_fact(
+            "social_link", f"website:{host}", url.rstrip(".,)"), source=src, source_url=url,
+            confidence=0.9, consent_status=status, planned_usage="resume,form_fill",
+            user_verified=auto_approve_direct,
+        )
         count += 1
 
     for idx, r in enumerate(roles):
         span = f"{r['start_month'] or ''}/{r['start_year']} - {'Present' if r['is_present'] else str(r['end_month'] or '') + '/' + str(r['end_year'])}".lstrip("/").replace(" - /", " - ")
         val = json.dumps({"company": r["company"], "title": r["title"], "dates": span, "is_present": r["is_present"]})
-        store.upsert_fact("work_history", f"role_{idx+1}_{r['company_norm']}", val, source=src, confidence=0.95, consent_status=status, planned_usage="resume,form_fill,linkedin_fix")
+        store.upsert_fact(
+            "work_history", f"role_{idx+1}_{r['company_norm']}", val, source=src,
+            confidence=0.92, consent_status=status, planned_usage="resume,form_fill,linkedin_fix",
+            source_excerpt=f"{r['title']} | {r['company']} ({span})", user_verified=auto_approve_direct,
+        )
         count += 1
 
-    # Quantified XYZ achievements
     ach_idx = 0
     for line in text.splitlines():
         s = line.strip()
         if re.match(r'^[-*•]\s+', s) and METRIC_REGEX.search(s):
             ach_idx += 1
             clean = re.sub(r'^[-*•]\s+', '', s)
-            store.upsert_fact("achievement", f"metric_win_{ach_idx}", clean, source=src, confidence=0.95, consent_status=status, planned_usage="resume,outreach_mail,cover_letter")
+            store.upsert_fact(
+                "achievement", f"metric_win_{ach_idx}", clean, source=src,
+                confidence=0.92, consent_status=status, planned_usage="resume,outreach_mail,cover_letter",
+                source_excerpt=clean[:200], user_verified=auto_approve_direct,
+            )
             count += 1
 
     if skills:
-        store.upsert_fact("skill", "resume_core_skills", ", ".join(skills[:25]), source=src, confidence=0.95, consent_status=status, planned_usage="resume,form_fill,linkedin_fix")
+        store.upsert_fact(
+            "skill", "resume_core_skills", ", ".join(skills[:25]), source=src,
+            confidence=0.88, consent_status=status, planned_usage="resume,form_fill,linkedin_fix",
+            user_verified=auto_approve_direct,
+        )
         count += 1
 
-    # Save canonical copy into DATA_DIR/resume/
     dest_md = store.data_dir / "resume" / "resume.md"
     dest_md.write_text(text, encoding="utf-8")
-    store.log_event("resume_ingested", f"Extracted {count} facts from {resume_path.name}", {"file": str(resume_path), "facts": count})
-    return {"facts_added": count, "metadata": meta, "roles_count": len(roles), "achievements_count": ach_idx}
+    store.log_event("resume_ingested", f"Extracted {count} facts from {resume_path.name}", {"file": str(resume_path), "facts": count, "quality": doc["quality"]})
+    return {
+        "facts_added": count,
+        "metadata": meta,
+        "roles_count": len(roles),
+        "achievements_count": ach_idx,
+        "quality": doc["quality"],
+        "ocr_may_be_required": doc["ocr_may_be_required"],
+        "warnings": doc["warnings"],
+    }
 
 
 def enrich_from_github(store: EmploymaxingStore, username_or_url: str) -> dict:
-    """Discover public GitHub proof points (bio, stars, top repos, languages) as pending_review facts."""
-    username = username_or_url.rstrip("/").split("/")[-1].strip()
+    """Discover public GitHub proof points as pending_review facts (never auto-approved)."""
+    username = re.sub(r'[^A-Za-z0-9\-]', '', username_or_url.rstrip("/").split("/")[-1].strip())
     if not username:
         return {"error": "Empty GitHub username"}
 
     headers = {"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"}
-    u_resp = requests.get(f"https://api.github.com/users/{username}", headers=headers, timeout=10)
+    u_resp = safe_http_get(f"https://api.github.com/users/{username}", headers=headers)
     if u_resp.status_code != 200:
         return {"error": f"GitHub API returned {u_resp.status_code} for '{username}'"}
     user = u_resp.json()
 
-    r_resp = requests.get(
-        f"https://api.github.com/users/{username}/repos?sort=updated&per_page=30&type=owner",
+    r_resp = safe_http_get(
+        f"https://api.github.com/users/{username}/repos",
         headers=headers,
-        timeout=10,
+        params={"sort": "updated", "per_page": 30, "type": "owner"},
     )
     repos = r_resp.json() if r_resp.status_code == 200 else []
     non_fork = [r for r in repos if not r.get("fork")]
@@ -127,7 +174,7 @@ def enrich_from_github(store: EmploymaxingStore, username_or_url: str) -> dict:
     top_langs = [k for k, _ in sorted(langs.items(), key=lambda x: -x[1])[:8]]
 
     if top_langs:
-        store.upsert_fact("skill", "github_languages", ", ".join(top_langs), source="github_api", source_url=profile_url, confidence=0.92, consent_status="pending_review", planned_usage="resume,form_fill,linkedin_fix")
+        store.upsert_fact("skill", "github_languages", ", ".join(top_langs), source="github_api", source_url=profile_url, confidence=0.9, consent_status="pending_review", planned_usage="resume,form_fill,linkedin_fix")
         count += 1
 
     if total_stars > 0 or len(non_fork) >= 3:
@@ -148,10 +195,10 @@ def enrich_from_github(store: EmploymaxingStore, username_or_url: str) -> dict:
 
 
 def enrich_from_website(store: EmploymaxingStore, url: str) -> dict:
-    """Scrape a personal portfolio/blog URL to uncover projects, talks, publications, and bio."""
+    """Fetch a personal portfolio/blog URL safely (SSRF-checked) and queue discovered facts as pending_review."""
     if not url.startswith("http"):
         url = "https://" + url
-    resp = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=10)
+    resp = safe_http_get(url, headers={"User-Agent": USER_AGENT})
     if resp.status_code != 200:
         return {"error": f"HTTP {resp.status_code} fetching {url}"}
 
@@ -168,10 +215,9 @@ def enrich_from_website(store: EmploymaxingStore, url: str) -> dict:
     body_text = " ".join(soup.get_text(" ").split())
     count = 0
     if title or meta_desc:
-        store.upsert_fact("portfolio", "site_summary", f"{title} — {meta_desc}".strip(" —"), source="portfolio_scrape", source_url=url, confidence=0.8, consent_status="pending_review", planned_usage="resume,outreach_mail,linkedin_fix")
+        store.upsert_fact("portfolio", "site_summary", f"{title} - {meta_desc}".strip(" -"), source="portfolio_scrape", source_url=url, confidence=0.8, consent_status="pending_review", planned_usage="resume,outreach_mail,linkedin_fix")
         count += 1
 
-    # Extract notable external proof links (Google Scholar, Substack, Medium, PyPI, npm, X)
     for a in soup.find_all("a", href=True):
         href = a["href"].strip()
         hl = href.lower()
@@ -183,12 +229,14 @@ def enrich_from_website(store: EmploymaxingStore, url: str) -> dict:
             ("substack", "substack.com"),
             ("medium", "medium.com"),
             ("arxiv", "arxiv.org"),
+            ("behance", "behance.net"),
+            ("dribbble", "dribbble.com"),
+            ("artstation", "artstation.com"),
         ]:
             if host in hl:
                 store.upsert_fact("publication", f"link:{label}", href, source="portfolio_scrape", source_url=url, confidence=0.85, consent_status="pending_review", planned_usage="resume,form_fill")
                 count += 1
 
-    # Extract any hard tech keywords mentioned on portfolio
     kws = extract_jd_keywords(body_text[:15000])
     if kws:
         store.upsert_fact("skill", "portfolio_keywords", ", ".join(kws[:15]), source="portfolio_scrape", source_url=url, confidence=0.75, consent_status="pending_review", planned_usage="resume")
@@ -226,14 +274,17 @@ def ingest_linkedin(store: EmploymaxingStore, li_path: Path) -> dict:
 def compile_master_profile(store: EmploymaxingStore) -> dict:
     """
     Build master-profile.json, profile.md (STRICTLY Approved facts only),
-    and DISCLOSURE-REPORT.md (Transparent ledger of EVERY fact planned for use + pending review).
+    DISCLOSURE-REPORT.md, and snapshot a candidate_profile_version when approved facts exist.
     """
     all_facts = store.list_facts()
     approved = [f for f in all_facts if f["consent_status"] == "approved"]
     pending = [f for f in all_facts if f["consent_status"] == "pending_review"]
     rejected = [f for f in all_facts if f["consent_status"] in {"rejected", "redacted"}]
 
+    profile_ver = store.create_profile_version() if approved else {"id": "profile-0", "version_number": 0}
+
     master = {
+        "profile_version_id": profile_ver["id"],
         "approved_count": len(approved),
         "pending_review_count": len(pending),
         "rejected_count": len(rejected),
@@ -245,19 +296,17 @@ def compile_master_profile(store: EmploymaxingStore) -> dict:
 
     (store.data_dir / "master-profile.json").write_text(json.dumps(master, indent=2), encoding="utf-8")
 
-    # Build clean approved-only profile.md for all downstream skills
     prof_lines = [
-        "# Master Career & Personal Profile (User-Approved Facts Only)\n",
+        f"# Master Career & Personal Profile (Approved Snapshot `{profile_ver['id']}`)\n",
         f"*Approved Facts: {len(approved)} | Pending Your Review: {len(pending)} | Excluded: {len(rejected)}*\n",
     ]
     for cat, items in master["approved_by_category"].items():
         prof_lines.append(f"## {cat.replace('_', ' ').title()}\n")
         for it in items:
-            prof_lines.append(f"- **{it['fact_key']}**: {it['fact_value']} *(source: `{it['source']}`)*")
+            prof_lines.append(f"- **{it['fact_key']}** (v{it.get('version_number', 1)}): {it['fact_value']} *(source: `{it['source']}`)*")
         prof_lines.append("")
     (store.data_dir / "profile.md").write_text("\n".join(prof_lines), encoding="utf-8")
 
-    # Build Transparent Disclosure Report
     disc = [
         "# Employmaxing — Information Disclosure & Consent Ledger\n",
         "Every piece of personal or public data Employmaxing discovered and plans to use is listed below.",
@@ -267,23 +316,23 @@ def compile_master_profile(store: EmploymaxingStore) -> dict:
     if not pending:
         disc.append("_None — all discovered facts have been reviewed._\n")
     else:
-        disc.append("| ID | Category | Fact | Source | Planned Usage |")
-        disc.append("|---:|:---|:---|:---|:---|")
+        disc.append("| ID | Ver | Category | Fact | Source | Planned Usage |")
+        disc.append("|---:|---:|:---|:---|:---|:---|")
         for f in pending:
             val_preview = f["fact_value"].replace("\n", " ")[:95]
-            disc.append(f"| `{f['id']}` | `{f['category']}` | **{f['fact_key']}**: {val_preview} | `{f['source']}` | `{f['planned_usage']}` |")
+            disc.append(f"| `{f['id']}` | `v{f.get('version_number', 1)}` | `{f['category']}` | **{f['fact_key']}**: {val_preview} | `{f['source']}` | `{f['planned_usage']}` |")
         disc.append("")
 
     disc.append(f"## Approved & Active ({len(approved)})\n")
     for f in approved:
-        disc.append(f"- `[#{f['id']}]` **{f['category']}.{f['fact_key']}**: {f['fact_value'][:140]} *(used in: `{f['planned_usage']}`)*")
+        disc.append(f"- `[#{f['id']} v{f.get('version_number', 1)}]` **{f['category']}.{f['fact_key']}**: {f['fact_value'][:140]} *(approved scopes: `{f.get('approved_for_usage') or f['planned_usage']}`)*")
 
     (store.data_dir / "DISCLOSURE-REPORT.md").write_text("\n".join(disc) + "\n", encoding="utf-8")
     return master
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Employmaxing Transparent Profile Enricher")
+    parser = argparse.ArgumentParser(description="Employmaxing v2.0 Transparent Profile Enricher")
     parser.add_argument("--data-dir", default=None)
     parser.add_argument("--resume", default=None, help="Path to resume PDF/DOCX/MD")
     parser.add_argument("--linkedin", default=None, help="Path to LinkedIn Profile.pdf or export ZIP")
@@ -306,6 +355,7 @@ def main():
 
     master = compile_master_profile(store)
     summary["ledger"] = {
+        "profile_version_id": master["profile_version_id"],
         "approved": master["approved_count"],
         "pending_review": master["pending_review_count"],
         "disclosure_report": str(store.data_dir / "DISCLOSURE-REPORT.md"),

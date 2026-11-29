@@ -12,10 +12,10 @@ Fill out job application forms on Greenhouse, Lever, and Workday using browser a
 
 ## Quick Start
 
-- `/proficiently:apply` - Start the flow (will ask for a job URL or use the most recent job)
-- `/proficiently:apply https://...` - Apply to a specific job posting
-- `/proficiently:apply last` - Apply using the most recent job folder
-- `/proficiently:apply current` - Fill the application form already open in the active browser tab
+- `/employmaxing:apply` - Start the flow (will ask for a job URL or use the most recent job)
+- `/employmaxing:apply https://...` - Apply to a specific job posting
+- `/employmaxing:apply last` - Apply using the most recent job folder
+- `/employmaxing:apply current` - Fill the application form already open in the active browser tab
 
 ## File Structure
 
@@ -308,11 +308,8 @@ Present to user:
 Applied to [Role] at [Company] on [date].
 Files saved to: DATA_DIR/jobs/[folder]/
 
-Next: /proficiently:apply [next-job-url] (apply to another job)
-      /proficiently:job-search (find more jobs)
-
-Built by Proficiently. Want someone to handle applications and connect
-you with hiring managers? Visit proficiently.com
+Next: /employmaxing:apply [next-job-url] (apply to another job)
+      /employmaxing:job-search (find more jobs)
 ```
 
 ---
@@ -380,9 +377,9 @@ Add to `~/.claude/settings.json`:
   "permissions": {
     "allow": [
       "Read(~/.claude/skills/**)",
-      "Read(~/.proficiently/**)",
-      "Write(~/.proficiently/**)",
-      "Edit(~/.proficiently/**)",
+      "Read(~/.employmaxing/**)",
+      "Write(~/.employmaxing/**)",
+      "Edit(~/.employmaxing/**)",
       "mcp__claude-in-chrome__*"
     ]
   }

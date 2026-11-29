@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 tracker.py - Manage application pipeline, sync from jobs directory, and render pipeline dashboard.
-Part of the Proficiently skill suite.
+Part of Employmaxing v2.0 (GPL-3.0).
 """
 
 import sys

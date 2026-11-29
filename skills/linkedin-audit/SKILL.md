@@ -12,9 +12,9 @@ Scan the user's LinkedIn profile, compare it line-by-line against their Resume a
 
 ## Quick Start
 
-- `/proficiently:linkedin-audit` - Audit LinkedIn profile (via URL, saved PDF, CSV export, or pasted profile)
-- `/proficiently:linkedin-audit /path/to/Profile.pdf` - Audit LinkedIn's "Save to PDF" export against your resume
-- `/proficiently:linkedin-audit https://linkedin.com/in/yourname` - Inspect open browser tab / URL and run full discrepancy audit
+- `/employmaxing:linkedin-audit` - Audit LinkedIn profile (via URL, saved PDF, CSV export, or pasted profile)
+- `/employmaxing:linkedin-audit /path/to/Profile.pdf` - Audit LinkedIn's "Save to PDF" export against your resume
+- `/employmaxing:linkedin-audit https://linkedin.com/in/yourname` - Inspect open browser tab / URL and run full discrepancy audit
 
 ## File Structure
 
@@ -29,7 +29,7 @@ shared/scripts/
 
 ### Step 1: Ingest LinkedIn Profile & Candidate Baseline
 
-Resolve `DATA_DIR` (`~/.proficiently/`). Load `DATA_DIR/resume/*`, `DATA_DIR/profile.md`, and `DATA_DIR/preferences.md`.
+Resolve `DATA_DIR` (`~/.employmaxing/`). Load `DATA_DIR/resume/*`, `DATA_DIR/profile.md`, and `DATA_DIR/preferences.md`.
 
 Collect the user's LinkedIn profile via whichever source is fastest:
 1. **File path provided** (`Profile.pdf` from LinkedIn's *More → Save to PDF*, or LinkedIn Data Export `.zip` / folder): pass directly to `linkedin_audit.py`.

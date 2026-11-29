@@ -1,0 +1,30 @@
+{
+  "jobs": [
+    {
+      "id": 9001,
+      "internal_job_id": 4401,
+      "requisition_id": "REQ-GH-1",
+      "title": "Senior Product Designer",
+      "first_published": "2026-11-28T09:00:00Z",
+      "updated_at": "2026-11-29T06:00:00Z",
+      "location": { "name": "Remote - India" },
+      "departments": [{ "name": "Design" }],
+      "offices": [{ "name": "Bengaluru" }],
+      "absolute_url": "https://boards.greenhouse.io/examplestudio/jobs/9001",
+      "content": "<h2>Responsibilities</h2><ul><li>Design 2D/3D product workflows and storyboards in Figma and Blender</li><li>Collaborate with engineering squads on design systems</li></ul><h2>Requirements</h2><ul><li>Strong Figma, storyboarding, and motion graphics portfolio</li></ul>"
+    },
+    {
+      "id": 9002,
+      "internal_job_id": 4402,
+      "requisition_id": "REQ-GH-2",
+      "title": "Onsite Security Engineer",
+      "first_published": "2026-11-27T12:00:00Z",
+      "updated_at": "2026-11-27T12:00:00Z",
+      "location": { "name": "New York, United States (US Only)" },
+      "departments": [{ "name": "Security" }],
+      "offices": [{ "name": "New York" }],
+      "absolute_url": "https://boards.greenhouse.io/examplestudio/jobs/9002",
+      "content": "<p>Onsite in New York. Unable to sponsor visas; must have US security clearance.</p>"
+    }
+  ]
+}

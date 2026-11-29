@@ -12,9 +12,9 @@ Unified dashboard and pipeline manager that tracks every application from saved 
 
 ## Quick Start
 
-- `/proficiently:tracker` - View current application pipeline and upcoming action items
-- `/proficiently:tracker update Stripe screen` - Advance Stripe to Phone Screen stage
-- `/proficiently:tracker update Google onsite "Invited for 4-panel onsite March 15"` - Advance with custom notes
+- `/employmaxing:tracker` - View current application pipeline and upcoming action items
+- `/employmaxing:tracker update Stripe screen` - Advance Stripe to Phone Screen stage
+- `/employmaxing:tracker update Google onsite "Invited for 4-panel onsite March 15"` - Advance with custom notes
 
 ## Pipeline Stages
 
@@ -69,7 +69,7 @@ Render the updated `DATA_DIR/pipeline.md` markdown dashboard to the user.
 
 Highlight:
 - Active interview rounds scheduled
-- Applications needing a follow-up email or LinkedIn ping (suggest running `/proficiently:outreach`)
+- Applications needing a follow-up email or LinkedIn ping (suggest running `/employmaxing:outreach`)
 - Current conversion rate (Applications → Screens → Offers)
 
 ---
@@ -79,4 +79,4 @@ Highlight:
 Structure user-facing output with:
 1. **Pipeline Summary Table** (Funnel numbers & active candidates)
 2. **Action Items Due** (Follow-ups, scheduled interviews)
-3. **Suggested Next Commands** (e.g., `/proficiently:interview-prep`, `/proficiently:outreach`, `/proficiently:negotiate`)
+3. **Suggested Next Commands** (e.g., `/employmaxing:interview-prep`, `/employmaxing:outreach`, `/employmaxing:negotiate`)

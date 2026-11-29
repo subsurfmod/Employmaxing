@@ -12,8 +12,8 @@ Run the entire high-efficiency application machine for a target job in a single 
 
 ## Quick Start
 
-- `/proficiently:autopilot https://jobs.ashbyhq.com/...` - Run full Triple-Tap package on a job URL
-- `/proficiently:autopilot last` - Upgrade and score all materials for the most recent saved job
+- `/employmaxing:autopilot https://jobs.ashbyhq.com/...` - Run full Triple-Tap package on a job URL
+- `/employmaxing:autopilot last` - Upgrade and score all materials for the most recent saved job
 
 ---
 
@@ -71,4 +71,4 @@ If `DATA_DIR/linkedin-profile-snapshot.md` or a LinkedIn export exists, verify z
      --profile DATA_DIR/profile.md \
      --prefs DATA_DIR/preferences.md
    ```
-2. Save the form plan to `DATA_DIR/jobs/[folder]/form-plan.md`, sync `tracker.py`, and offer immediate 1-approval browser form filling via `/proficiently:apply last`!
+2. Save the form plan to `DATA_DIR/jobs/[folder]/form-plan.md`, sync `tracker.py`, and offer immediate 1-approval browser form filling via `/employmaxing:apply last`!

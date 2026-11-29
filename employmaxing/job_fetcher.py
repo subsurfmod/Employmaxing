@@ -1,28 +1,22 @@
 #!/usr/bin/env python3
 """
-job_fetcher.py - Zero-CLI Job Posting Fetcher for Ashby, Greenhouse, Lever, BambooHR, and generic URLs.
-Uses clean public ATS JSON APIs first (Greenhouse Boards API, Lever Postings API) with BeautifulSoup
-HTML extraction fallback so JS-heavy job boards parse cleanly right inside the Web UI.
+job_fetcher.py - Individual Job Posting URL Importer (Employmaxing V2).
+- Hardened with SSRF-safe `safe_http_get` (blocks loopback, private, link-local, and metadata IPs).
+- Uses Greenhouse/Lever individual public APIs when applicable, then enhanced Schema.org `JobPosting`
+  JSON-LD extraction (`extract_jsonld_job_postings`), with clean HTML fallback.
 Licensed under GNU GPL v3.0.
 """
 
-import json
 import re
 import urllib.parse
 from bs4 import BeautifulSoup
-import requests
 
+from employmaxing.connectors.base import clean_html_to_text
+from employmaxing.connectors.jsonld import extract_jsonld_job_postings
 from employmaxing.form_filler import detect_ats
+from employmaxing.security import safe_http_get
 
-UA = "Employmaxing-JobFetcher/1.4 (+https://github.com/subsurfmod/Employmaxing)"
-
-
-def _clean_html(html: str) -> str:
-    soup = BeautifulSoup(html or "", "html.parser")
-    for tag in soup(["script", "style", "noscript", "svg", "nav", "footer", "header"]):
-        tag.decompose()
-    lines = [line.strip() for line in soup.get_text("\n").splitlines() if line.strip()]
-    return "\n".join(lines)
+UA = "Employmaxing-JobFetcher/2.0 (+https://github.com/subsurfmod/Employmaxing)"
 
 
 def _extract_salary(text: str) -> str:
@@ -35,39 +29,42 @@ def _try_greenhouse_api(url: str) -> dict | None:
     if not m:
         return None
     board, job_id = m.group(1), m.group(2)
-    r = requests.get(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{job_id}", headers={"User-Agent": UA}, timeout=10)
+    r = safe_http_get(f"https://boards-api.greenhouse.io/v1/boards/{board}/jobs/{job_id}", headers={"User-Agent": UA})
     if r.status_code != 200:
         return None
     data = r.json()
-    desc = _clean_html(data.get("content", ""))
-    title = data.get("title", "").strip()
-    loc = (data.get("location") or {}).get("name", "")
+    desc = clean_html_to_text(data.get("content", ""))
+    title = (data.get("title") or "").strip()
+    loc = ((data.get("location") or {}).get("name") or "").strip()
     company = board.replace("-", " ").title()
     return {
         "company": company,
         "role": title,
         "location": loc,
         "ats_type": "greenhouse",
+        "source_published_at": data.get("first_published") or "",
+        "external_job_id": str(data.get("id") or job_id),
         "salary_band": _extract_salary(desc),
         "posting_text": f"# {title} - {company}\nLocation: {loc}\nURL: {url}\n\n{desc}",
     }
 
 
 def _try_lever_api(url: str) -> dict | None:
-    m = re.search(r'jobs\.lever\.co/([^/\?]+)/([a-f0-9\-]{8,})', url, re.I)
+    m = re.search(r'jobs\.(eu\.)?lever\.co/([^/\?]+)/([a-f0-9\-]{8,})', url, re.I)
     if not m:
         return None
-    company_slug, job_id = m.group(1), m.group(2)
-    r = requests.get(f"https://api.lever.co/v0/postings/{company_slug}/{job_id}", headers={"User-Agent": UA}, timeout=10)
+    is_eu, company_slug, job_id = bool(m.group(1)), m.group(2), m.group(3)
+    host = "https://api.eu.lever.co" if is_eu else "https://api.lever.co"
+    r = safe_http_get(f"{host}/v0/postings/{company_slug}/{job_id}", headers={"User-Agent": UA})
     if r.status_code != 200:
         return None
     data = r.json()
-    title = data.get("text", "").strip()
+    title = (data.get("text") or "").strip()
     cats = data.get("categories") or {}
     loc = cats.get("location", "")
-    parts = [data.get("descriptionPlain") or _clean_html(data.get("description", ""))]
+    parts = [data.get("descriptionPlain") or clean_html_to_text(data.get("description", ""))]
     for lst in data.get("lists", []):
-        parts.append(f"\n## {lst.get('text', '')}\n" + _clean_html(lst.get("content", "")))
+        parts.append(f"\n## {lst.get('text', '')}\n" + clean_html_to_text(lst.get("content", "")))
     if data.get("additionalPlain"):
         parts.append("\n" + data["additionalPlain"])
     body = "\n".join(p for p in parts if p).strip()
@@ -77,20 +74,20 @@ def _try_lever_api(url: str) -> dict | None:
         "role": title,
         "location": loc,
         "ats_type": "lever",
+        "external_job_id": str(data.get("id") or job_id),
         "salary_band": _extract_salary(body),
         "posting_text": f"# {title} - {company}\nLocation: {loc}\nURL: {url}\n\n{body}",
     }
 
 
 def fetch_job_from_url(url: str) -> dict:
-    """Fetch and extract structured metadata + clean description from any job posting URL."""
+    """SSRF-safe metadata + description extractor for an individual job posting URL."""
     url = (url or "").strip()
     if not url.startswith("http"):
-        raise ValueError("Please provide a valid http(s) job posting URL.")
+        raise ValueError("Please provide a valid https:// job posting URL.")
 
     ats = detect_ats(url)
 
-    # 1. Fast public JSON APIs for Greenhouse & Lever
     try:
         if ats == "greenhouse":
             gh = _try_greenhouse_api(url)
@@ -103,52 +100,49 @@ def fetch_job_from_url(url: str) -> dict:
     except Exception:
         pass
 
-    # 2. General HTML + JSON-LD JobPosting extractor (works great for Ashby, BambooHR, company sites)
-    resp = requests.get(url, headers={"User-Agent": UA}, timeout=12)
+    resp = safe_http_get(url, headers={"User-Agent": UA})
     resp.raise_for_status()
+
+    # Use V2 full JSON-LD extractor (`@graph`, arrays, list `@type`, `baseSalary`, `TELECOMMUTE`, etc.)
+    jld_items = extract_jsonld_job_postings(resp.text, base_url=url)
+    if jld_items:
+        item = jld_items[0]
+        company = item.get("company_name") or ""
+        role = item.get("title") or ""
+        location = item.get("location_text") or ""
+        body_text = item.get("description_plain") or ""
+        sal_band = _extract_salary(body_text)
+        if not sal_band and (item.get("salary_min") or item.get("salary_max")):
+            cur = item.get("salary_currency") or ""
+            sal_band = f"{cur} {item.get('salary_min') or ''} - {item.get('salary_max') or ''}".strip(" -")
+        if role and body_text:
+            return {
+                "company": company or "Company",
+                "role": role,
+                "location": location,
+                "ats_type": ats,
+                "source_published_at": item.get("source_published_at") or "",
+                "external_job_id": item.get("external_job_id") or "",
+                "salary_band": sal_band,
+                "posting_text": f"# {role} - {company or 'Company'}\nLocation: {location}\nURL: {url}\n\n{body_text}",
+            }
+
     soup = BeautifulSoup(resp.text, "html.parser")
-
-    company, role, location, body_text = "", "", "", ""
-
-    # Check schema.org JSON-LD JobPosting block (Ashby, Workday, BambooHR & most modern boards embed this!)
-    for script in soup.find_all("script", attrs={"type": "application/ld+json"}):
-        try:
-            raw = json.loads(script.string or "")
-            objs = raw if isinstance(raw, list) else [raw]
-            for obj in objs:
-                if isinstance(obj, dict) and obj.get("@type") == "JobPosting":
-                    role = obj.get("title", "") or role
-                    org = obj.get("hiringOrganization")
-                    if isinstance(org, dict):
-                        company = org.get("name", "") or company
-                    jl = obj.get("jobLocation")
-                    if isinstance(jl, list) and jl:
-                        jl = jl[0]
-                    if isinstance(jl, dict):
-                        addr = jl.get("address") or {}
-                        if isinstance(addr, dict):
-                            location = ", ".join(x for x in (addr.get("addressLocality"), addr.get("addressRegion"), addr.get("addressCountry")) if x)
-                    if obj.get("description"):
-                        body_text = _clean_html(obj["description"])
-        except Exception:
-            continue
-
-    # Fallback title/meta extraction
-    if not role or not company:
-        page_title = (soup.title.string or "").strip() if soup.title else ""
-        if " at " in page_title:
-            r_p, c_p = page_title.split(" at ", 1)
-            role = role or r_p.strip()
-            company = company or c_p.split("|")[0].split("-")[0].strip()
-        elif " - " in page_title:
-            parts = [p.strip() for p in page_title.split(" - ")]
-            role = role or parts[0]
-            if len(parts) > 1:
-                company = company or parts[-1]
-        elif " @ " in page_title:
-            r_p, c_p = page_title.split(" @ ", 1)
-            role = role or r_p.strip()
-            company = company or c_p.strip()
+    company, role, location = "", "", ""
+    page_title = (soup.title.string or "").strip() if soup.title else ""
+    if " at " in page_title:
+        r_p, c_p = page_title.split(" at ", 1)
+        role = r_p.strip()
+        company = c_p.split("|")[0].split("-")[0].strip()
+    elif " - " in page_title:
+        parts = [p.strip() for p in page_title.split(" - ")]
+        role = parts[0]
+        if len(parts) > 1:
+            company = parts[-1]
+    elif " @ " in page_title:
+        r_p, c_p = page_title.split(" @ ", 1)
+        role = r_p.strip()
+        company = c_p.strip()
 
     if not company:
         parsed = urllib.parse.urlparse(url)
@@ -159,14 +153,13 @@ def fetch_job_from_url(url: str) -> dict:
             host = parsed.netloc.replace("www.", "").split(".")[0]
             company = host.title()
 
-    if not body_text:
-        main_el = soup.find("main") or soup.find("article") or soup.body
-        body_text = _clean_html(str(main_el))[:12000] if main_el else ""
+    main_el = soup.find("main") or soup.find("article") or soup.body
+    body_text = clean_html_to_text(str(main_el))[:12000] if main_el else ""
 
     return {
         "company": company or "Company",
         "role": role or "Open Role",
-        "location": location or ("Remote" if "remote" in body_text.lower()[:1200] else ""),
+        "location": location,
         "ats_type": ats,
         "salary_band": _extract_salary(body_text),
         "posting_text": f"# {role or 'Open Role'} - {company or 'Company'}\nLocation: {location}\nURL: {url}\n\n{body_text}",

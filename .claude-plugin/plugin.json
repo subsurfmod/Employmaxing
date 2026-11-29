@@ -1,7 +1,7 @@
 {
   "name": "employmaxing",
-  "description": "Zero-CLI local-first interview-maximization Agent Skill with First-Time Setup Wizard, Mozilla Thunderbird 1-click bridge + Google/Microsoft OAuth2 mail, Neo-Brutalist web UI, LinkedIn discrepancy auditor, and complex ATS CDP form filling",
-  "version": "1.5.0",
+  "description": "Local-first job discovery, evidence-backed matching, versioned fact consent, verified ATS preparation, and career analytics Agent Skill (v2.0)",
+  "version": "2.0.0",
   "author": {
     "name": "subsurfmod",
     "url": "https://github.com/subsurfmod"
@@ -11,13 +11,11 @@
   "license": "GPL-3.0-or-later",
   "keywords": [
     "agent-skill",
-    "job-search",
+    "job-discovery",
     "employmaxing",
-    "resume-optimizer",
-    "linkedin-audit",
-    "imap-smtp",
-    "ats-form-filler",
-    "neo-brutalist-ui",
+    "career-analytics",
+    "ats-connectors",
+    "consent-ledger",
     "gplv3"
   ]
 }

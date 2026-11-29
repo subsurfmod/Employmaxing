@@ -1,110 +1,84 @@
-# EMPLOYMAXING
+# EMPLOYMAXING v2.0
 
 [![CI](https://github.com/subsurfmod/Employmaxing/actions/workflows/ci.yml/badge.svg)](https://github.com/subsurfmod/Employmaxing/actions/workflows/ci.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](./LICENSE)
-[![Release](https://img.shields.io/badge/Release-v1.5.0-C8FF2E?labelColor=111111)](https://github.com/subsurfmod/Employmaxing/releases/tag/v1.5.0)
+[![Release](https://img.shields.io/badge/Release-v2.0.0-C8FF2E?labelColor=111111)](https://github.com/subsurfmod/Employmaxing/releases/tag/v2.0.0)
 [![Agent Skill](https://img.shields.io/badge/Agent_Skill-Antigravity_%7C_Claude_Code-FFE135?labelColor=111111)](./SKILL.md)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-4D8BFF?labelColor=111111)](https://www.python.org/)
-[![Local First](https://img.shields.io/badge/Privacy-100%25_Local_First-111111)](./employmaxing/server.py)
+[![Local First](https://img.shields.io/badge/Storage-Local_SQLite_%2B_Explicit_Consent-111111)](./employmaxing/store.py)
 
-> **Empirical Interview-Maximization & Transparent Career Automation Agent Skill** — Launch once (`./bin/employmaxing serve`) to auto-open a Neo-Brutalist High-Contrast Local Web App with a **Zero-CLI First-Time Setup Wizard** (drag-and-drop resume upload + auto-extraction), **1-Click Mozilla Thunderbird Bridge** (zero OAuth Client IDs, zero App Passwords — handles Gmail/Outlook/Yahoo/Proton 2FA natively + fast local mbox reply scanning & pre-filled plain-text compose, plus direct Google/Microsoft OAuth2 & Custom REST API), **12-Point LinkedIn Discrepancy Auditor**, and **Complex ATS Chrome CDP Form Filling**.
+> **Local-First Job Discovery, Evidence-Backed Matching, Verified Application Preparation & Career Decision Centre** (`GPL-3.0-or-later`).
 >
-> **Works seamlessly with:** Antigravity, Claude Code, Claude Cowork, Standalone CLI (`employmaxing`), and any Browser (`http://127.0.0.1:8787`). | **License:** [GNU General Public License v3.0](./LICENSE)
+> Configure your verified profile once, register target employers (Greenhouse, Lever Global & EU, Ashby, and Schema.org `JobPosting` JSON-LD career pages), run scheduled or on-demand discovery scans, inspect explainable eligibility and fit evidence, prepare fact-traceable resumes/portfolios/forms, and learn from your real application outcomes.
 
 ---
 
-## Visual Preview (Neo-Brutalist High-Contrast Local Web Dashboard)
+## Visual Preview (Neo-Brutalist Local Decision Centre)
 
-### Zero-CLI First-Time Setup Wizard (Drop Resume & Auto-Pull Info)
 ![Employmaxing First-Time Get Started Wizard](docs/images/00-get-started.png)
-
-### 1-Click Single-Provider Mail Setup (Thunderbird ★ / Google / Microsoft / Yahoo / Proton / Custom API)
-![Employmaxing Single Provider Mail Setup](docs/images/00-mail-oauth.png)
-
-### Command Overview & Live Audit Trail
 ![Employmaxing Command Overview](docs/images/01-overview.png)
-
-### Information & Consent Ledger (Every Discovered Fact Requires Approval)
 ![Employmaxing Information and Consent Ledger](docs/images/02-info-consent.png)
-
-### Approved Master Profile & 12-Point LinkedIn Discrepancy Auditor
-![Employmaxing LinkedIn Discrepancy Auditor](docs/images/03-linkedin-audit.png)
-
-### Custom Job Input, `<48h` Direct ATS Radar, Potential Jobs & Jobs Applied To
 ![Employmaxing Potential Jobs and Applied Jobs](docs/images/04-jobs-apps.png)
-
-### Mailbox Reply Monitor (`INTERVIEW_INVITE`), Outbox Queue & Sent Mail Ledger
-![Employmaxing Mailbox and Sent Ledger](docs/images/05-mailbox-sent.png)
-
-### Complex ATS Form Fills (75th-Pct Salary Anchor, Knockout Warnings & CDP PDF Uploads)
 ![Employmaxing Complex ATS Form Fills](docs/images/06-complex-forms.png)
 
 ---
 
-## Why Employmaxing?
+## What's New in V2.0
 
-Cold portal applications convert at **1–2%**, ~25% of online listings are **ghost jobs**, and ~85% of recruiters silently disqualify shortlisted candidates over **LinkedIn-vs-Resume date/title discrepancies, `#OpenToWork` stigma, bloated >800w resumes, cold-email PDF spam quarantine, or accidental ATS knockout answers**.
+1. **Automated Employer & Job-Board Discovery Engine (`employmaxing/connectors/`, `employmaxing/services/source_registry.py`)**
+   - Persistent `employers`, `job_sources`, `source_runs`, `raw_job_postings`, `job_observations`, and `job_versions` tables managed via numbered SQLite migrations (`employmaxing/migrations/`).
+   - Documented public connectors for **Greenhouse**, **Lever (Global & EU)**, **Ashby** (correctly distinguishing `workplaceType` `Remote` / `Hybrid` / `OnSite` and `isListed`), and **Schema.org `JobPosting` JSON-LD** (`@graph`, arrays, `TELECOMMUTE`, `baseSalary`).
+   - Safe 1-page employer board auto-detection (`discover_employer_source`) with SSRF protection (`employmaxing/security.py`).
+   - Staged 4-level deduplication (`exact_source_id` → `canonical_url` → `requisition_identity` → `possible_duplicate` fingerprint linking without over-merging separate locations/departments).
+   - Durable, crash-recoverable SQLite task queue & worker (`./bin/employmaxing worker`) with expiring task leases and exponential backoff.
 
-**Employmaxing** encodes empirical hiring research (TheLadders 6s F-pattern eye-tracking, TalentWorks 125k-resume word-count & metric studies, Google X-Y-Z bullet structure, Lavender & Gong cold-email benchmarks, and real Greenhouse/Lever/Ashby/Workday ATS mechanics) into an automated, **100% transparent** Agent Skill + local non-CLI web app.
+2. **Versioned Fact Provenance & Usage-Scoped Consent (`employmaxing/store.py`)**
+   - Immutable `profile_fact_versions` history and `candidate_profile_versions` snapshots.
+   - Changed extracted values automatically create a new revision and reset `consent_status` to `pending_review` — an updated value never inherits stale approval.
+   - Revoking a fact automatically marks unsent email drafts and unsubmitted form plans referencing that fact as `needs_review`.
+   - `unknown` is preserved as a first-class state for country, work authorisation, sponsorship, salary, and missing employment dates.
 
----
+3. **Separate Eligibility, Explainable 6-Dimension Fit, & Activity Verification (`employmaxing/services/`)**
+   - Hard constraints (`eligible` / `ineligible` / `needs_review`) are evaluated separately from 6-dimension Fit (`Responsibilities`, `Skills`, `Projects`, `Seniority`, `Domain`, `Preferences`), which is kept separate from Freshness/Priority and Job Activity (`verified_active`, `unverified`, `possibly_evergreen`, `closed_or_removed`).
+   - Every requirement match records `match_evidence` linking to exact approved `profile_facts` and `portfolio_items` IDs.
+   - `applications` status (`Shortlisted`, `Preparing`, `Ready for Submission`, `Submitted`, `Interviewing`, `Offer`) is stored separately from `jobs.active_status`.
 
-## Core Capabilities
+4. **Confidence-Scored ATS Form Preparation & Read-Back Verification (`employmaxing/ats/`, `employmaxing/form_filler.py`)**
+   - Platform adapters (`Greenhouse`, `Lever`, `Ashby`, `Workday`, `BambooHR`, `SmartRecruiters`, `Generic`) with explicit limitation disclosures.
+   - Scores DOM field descriptors by confidence (`>=65`), leaves ambiguous/tied fields blank for human review, maps Resume vs. Cover Letter uploads by control label (never blind index), replaces fixed sleeps with condition-based readiness polling, verifies filled values by reading back from the DOM, and requires explicit manual submission confirmation (`mark-submitted`).
 
-1. **Complete Profile Discovery + Transparent Consent Ledger (`employmaxing/enricher.py`, `employmaxing/store.py`)**
-   - Extracts facts from your **Resume/CV (PDF/DOCX/MD)**, **LinkedIn export**, **GitHub public API** (stars, top repos, languages), and **Personal Website/Portfolio**.
-   - **Zero surprises**: Every discovered fact lands in `pending_review` with its exact `source`, `source_url`, and `planned_usage`. Nothing is inserted into a resume, email, or form fill until you approve it.
-2. **Neo-Brutalist High-Contrast Local Web Dashboard (`http://127.0.0.1:8787`)**
-   - Full non-CLI interface built on zero-framework Python stdlib `ThreadingHTTPServer` + SQLite (`~30 MB RAM`, private `127.0.0.1` loopback only):
-     - **01 // Overview** — Live KPIs, urgent consent/interview alerts, and Transparency Audit Trail
-     - **02 // Info & Consent** — Discover, edit, approve, or exclude every planned personal fact
-     - **03 // Profile & LinkedIn** — Compiled approved Master Profile + 1-click LinkedIn Discrepancy & Turn-Off Fixes
-     - **04 // Jobs & Apps** — `<48h` direct ATS radar, ghost-job triage, custom application inspector, and PDF/DOCX downloads
-     - **05 // Mailbox & Sent** — IMAP reply monitor, interview auto-classifier, Outbox approval queue, and Sent Mail ledger
-     - **06 // Complex Forms** — Field-by-field knockout-safe ATS plans, native CDP PDF uploads, and pre-submit verification screenshots
-3. **12-Point LinkedIn Discrepancy & Recruiter Turn-Off Auditor (`shared/scripts/linkedin_audit.py`)**
-   - Detects `>1 month` date drift, title inflation, ghost/missing roles, simultaneous `"Present"` roles (overemployment suspicion), public green `#OpenToWork` stigma, desperation headlines, unframed `<12mo` short stints, uncustomized hex URL slugs, `<500` connections, and LinkedIn Recruiter Boolean SEO gaps — serving ready-to-paste **220-char Headlines**, **About Section**, **Canonical Timeline Lock**, and **Top-20 Skills**.
-4. **Mailbox Reply Monitor & Automated Plain-Text Sender (`employmaxing/mailbox.py`)**
-   - Scans your IMAP inbox for recruiter/HM replies, automatically classifies `interview_invite`, `recruiter_screen`, `assessment`, `offer`, and `rejection`, and updates your job pipeline.
-   - Scores outbound drafts against Lavender/Gong rules (`45–95w`, `3–6w` lowercase subject, Grade `<=6.5`, **0 attachments on Touch #1**), verifies live **DNS MX gateways** (`Google Workspace`, `M365 Defender`, `Proofpoint`, `Mimecast`), logs `facts_used`, and sends approved mail via SMTP with safe daily rate limits.
-5. **Complex ATS Form Filling (`employmaxing/form_filler.py`)**
-   - Supports **Ashby, Greenhouse (auto iframe breakout), Lever, BambooHR, Workday, SmartRecruiters, and Rippling**.
-   - Computes **75th-percentile salary anchors** from posted bands, defensible YOE, and knockout warnings.
-   - Uses a zero-dependency **Chrome DevTools Protocol (CDP)** client with native React/SPA prototype value setters, **real `<input type="file">` PDF/DOCX uploads (`DOM.setFileInputFiles`)**, and full-page pre-submit review screenshots.
-6. **Empirical Quality Gates & ATS PDF/DOCX Export (`shared/scripts/optimizer.py`, `shared/scripts/export_document.py`)**
-   - Blocks resumes below **85/100** (475–650w sweet spot, >=70% XYZ quantified bullets, >=80% exact+acronym JD keyword parity, zero AI clichés/em-dashes) and compiles clean single-column PDFs (via headless Chrome) + `.docx`.
+5. **Exact-Thread Communications & Real Funnel Analytics (`employmaxing/mailbox.py`, `employmaxing/scheduler.py`, `employmaxing/services/analytics.py`)**
+   - Exact normalized email address and `Message-ID`/`In-Reply-To` thread linking, explainable reply confidence, out-of-office/stage follow-up suppression, and genuine job-seeking follow-up drafts (`pending_approval` by default).
+   - Conversion funnel (`Discovered -> Verified Active -> Eligible -> Shortlisted -> Prepared -> Submitted -> Recruiter Response -> Interview -> Offer`), per-source metrics, and optional effort tracking (`interviews / hour`).
 
 ---
 
-## Installation
+## Privacy & Network Disclosure
 
-### 1-Click Install (Linux & macOS — Includes Desktop App Launcher)
+Employmaxing stores its SQLite database, resumes, snapshots, and backups locally in `~/.employmaxing` (`chmod 700`) and binds its web UI exclusively to loopback (`127.0.0.1`). When you enable external integrations, network requests occur strictly as follows:
+- **Job Discovery Connectors**: HTTP `GET` requests to the public employer job boards you configure (zero personal candidate data is sent).
+- **Mail Integration**: Connects to your single chosen mail provider (Mozilla Thunderbird local profile/bridge, OAuth2 Gmail/Microsoft/Yahoo, Proton Bridge, or Custom REST API) to read recruiter replies and send **only** messages you explicitly approve.
+- **ATS Browser Autofill**: Fills **only** `approved` `form_fill` facts into the application tab open in your local browser; final submission is always manual.
+
+---
+
+## Installation & Usage
+
 ```bash
 git clone https://github.com/subsurfmod/Employmaxing.git
 cd Employmaxing
 ./install.sh
+
+# Launch Local Decision Centre (http://127.0.0.1:8787)
+./bin/employmaxing serve
+
+# Optional: Run recurring background discovery worker
+./bin/employmaxing worker
+
+# Run full offline unit, fixture, scenario & regression test suite
+python3 -m unittest discover -s tests -v
 ```
-
-### Windows (PowerShell)
-```powershell
-git clone https://github.com/subsurfmod/Employmaxing.git
-cd Employmaxing
-.\install.ps1
-```
-
-### Launch the Local Web App (Auto-Opens Browser & First-Time Setup)
-```bash
-employmaxing serve
-# Auto-opens http://127.0.0.1:8787 (or click "Employmaxing" in your desktop app menu)
-```
-
----
-
-## Privacy & Security
-
-- **100% Local-First**: Your SQLite database (`~/.employmaxing/employmaxing.db`), resumes, LinkedIn snapshots, and `mail-config.json` (`chmod 600`) never leave your machine except when *you* explicitly approve an email send or ATS form fill.
-- **Loopback Only**: The web server binds exclusively to `127.0.0.1`.
 
 ## License
 
-Copyright (C) 2026 subsurfmod. Licensed under the **GNU General Public License v3.0 (GPL-3.0-or-later)**. See [LICENSE](./LICENSE) and [NOTICE](./NOTICE).
+Licensed under the **GNU General Public License v3.0 or later** ([LICENSE](./LICENSE)). Upstream attribution is preserved in [NOTICE](./NOTICE).

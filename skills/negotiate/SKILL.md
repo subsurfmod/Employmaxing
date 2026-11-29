@@ -12,9 +12,9 @@ Evaluate total compensation packages, calculate true annual value, and craft hig
 
 ## Quick Start
 
-- `/proficiently:negotiate` - Walk through offer details to evaluate and build a negotiation plan
-- `/proficiently:negotiate "$185k base, 20k bonus, 100k equity over 4 yrs at Datadog"` - Analyze a specific package
-- `/proficiently:negotiate compare` - Benchmark multiple competing offers side-by-side
+- `/employmaxing:negotiate` - Walk through offer details to evaluate and build a negotiation plan
+- `/employmaxing:negotiate "$185k base, 20k bonus, 100k equity over 4 yrs at Datadog"` - Analyze a specific package
+- `/employmaxing:negotiate compare` - Benchmark multiple competing offers side-by-side
 
 ## File Structure
 

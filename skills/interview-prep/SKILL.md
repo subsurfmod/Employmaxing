@@ -12,10 +12,10 @@ Comprehensive interview preparation and live mock interview simulation tailored 
 
 ## Quick Start
 
-- `/proficiently:interview-prep` - Generate full interview prep dossier for the most recent job
-- `/proficiently:interview-prep last` - Same as above
-- `/proficiently:interview-prep https://...` - Generate prep for a specific job posting
-- `/proficiently:interview-prep mock` - Start an interactive question-by-question mock interview
+- `/employmaxing:interview-prep` - Generate full interview prep dossier for the most recent job
+- `/employmaxing:interview-prep last` - Same as above
+- `/employmaxing:interview-prep https://...` - Generate prep for a specific job posting
+- `/employmaxing:interview-prep mock` - Start an interactive question-by-question mock interview
 
 ## File Structure
 
@@ -91,4 +91,4 @@ Structure dossier output with:
 2. **Top Behavioral Questions & STAR Blueprints**
 3. **Technical / Case Scenario Practice**
 4. **Questions to Ask the Team**
-5. **Call to Action**: Suggest running `/proficiently:interview-prep mock` to practice live
+5. **Call to Action**: Suggest running `/employmaxing:interview-prep mock` to practice live

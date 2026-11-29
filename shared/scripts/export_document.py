@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 export_document.py - Export tailored resumes and cover letters from Markdown to ATS-optimized PDF and DOCX.
-Part of the Proficiently skill suite.
+Part of Employmaxing v2.0 (GPL-3.0).
 """
 
 import sys

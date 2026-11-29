@@ -242,6 +242,7 @@ class TestEmploymaxingSuite(unittest.TestCase):
             with self.assertRaises(urllib.error.HTTPError) as ctx:
                 post("/api/thunderbird/bridge/poll", {})
             self.assertEqual(ctx.exception.code, 403)
+            ctx.exception.close()
 
             post("/api/thunderbird/connect", {"email": "alex@gmail.com"})
             hdr = {"X-Employmaxing-Bridge": "employmaxing-tb-v1", "Origin": "moz-extension://test-addon-uuid"}
